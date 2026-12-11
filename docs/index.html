@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NSE Cash EOD Screener</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-hover: #273449;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.14);
+      --red: #f87171;
+      --red-bg: rgba(248, 113, 113, 0.14);
+      --blue-bg: rgba(56, 189, 248, 0.14);
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.14);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 20px 16px 48px;
+    }
+    .container { max-width: 1260px; margin: 0 auto; }
+    .preview-banner {
+      background: var(--amber-bg);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 0.84rem;
+      margin-bottom: 18px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    h1 { font-size: 1.65rem; font-weight: 700; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+      margin-bottom: 18px;
+    }
+    .tab-btn {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .tab-btn:hover { color: var(--text); border-color: var(--accent); }
+    .tab-btn.active { background: var(--accent); color: #0f172a; border-color: var(--accent); }
+
+    .filter-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 18px;
+    }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+    .badge {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+    }
+    .tf-controls { display: flex; flex-direction: column; gap: 14px; }
+    .tf-mode-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .tf-mode-label { font-size: 0.82rem; color: var(--muted); font-weight: 600; margin-right: 4px; }
+    .pill-btn {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 7px 13px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pill-btn:hover { border-color: var(--accent); }
+    .pill-btn.active { background: var(--blue-bg); border-color: var(--accent); color: var(--accent); }
+    .tf-inputs-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
+    .field input[type="number"] {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 0.92rem;
+      width: 145px;
+      outline: none;
+    }
+    .field input[type="number"]:focus { border-color: var(--accent); }
+    .hidden { display: none !important; }
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .card-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .card-value { font-size: 1.35rem; font-weight: 700; margin-top: 4px; }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    input[type="search"] {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: 8px;
+      font-size: 0.92rem;
+      width: 280px;
+      max-width: 100%;
+      outline: none;
+    }
+    input[type="search"]:focus { border-color: var(--accent); }
+    .btn {
+      display: inline-block;
+      background: var(--accent);
+      color: #0f172a;
+      font-weight: 600;
+      font-size: 0.85rem;
+      padding: 9px 14px;
+      border-radius: 8px;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+      transition: opacity 0.15s ease, background 0.15s ease;
+    }
+    .btn:hover { opacity: 0.9; }
+    .btn-secondary { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+    .btn-secondary:hover { background: var(--surface-hover); opacity: 1; }
+    .btn-copied { background: var(--green) !important; color: #052e16 !important; border-color: var(--green) !important; }
+    .copy-preview {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin-bottom: 14px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.82rem;
+      color: var(--green);
+      word-break: break-all;
+    }
+    .copy-preview.show { display: block; }
+
+    .table-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow-x: auto;
+    }
+    table { width: 100%; border-collapse: collapse; min-width: 900px; }
+    th, td { padding: 12px 14px; text-align: right; border-bottom: 1px solid var(--border); font-size: 0.9rem; }
+    th:first-child, td:first-child { text-align: left; }
+    th {
+      color: var(--muted);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+    th:hover { color: var(--text); }
+    th.active-sort { color: var(--accent); }
+    tbody tr:hover { background: var(--surface-hover); }
+    tbody tr:last-child td { border-bottom: none; }
+    .sym-link { color: var(--accent); font-weight: 700; text-decoration: none; }
+    .sym-link:hover { text-decoration: underline; }
+    .pill-green { display: inline-block; background: var(--green-bg); color: var(--green); font-weight: 600; padding: 2px 8px; border-radius: 6px; }
+    .pill-red { display: inline-block; background: var(--red-bg); color: var(--red); font-weight: 600; padding: 2px 8px; border-radius: 6px; }
+    .pill-blue { display: inline-block; background: var(--blue-bg); color: var(--accent); font-weight: 600; padding: 2px 8px; border-radius: 6px; }
+    .pill-amber { display: inline-block; background: var(--amber-bg); color: #fcd34d; font-weight: 600; padding: 2px 8px; border-radius: 6px; }
+    .empty { text-align: center; padding: 40px 20px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>NSE Cash EOD Screener</h1>
+        <p class="subtitle">Updated daily after NSE publishes the official UDiFF Bhavcopy</p>
+      </div>
+      <div class="header-actions">
+        <button class="btn btn-secondary" id="copyPlainBtn">Copy Symbols (CSV)</button>
+        <button class="btn btn-secondary" id="copyNseBtn">Copy NSE: Format</button>
+        <button class="btn" id="downloadBtn">Download CSV</button>
+      </div>
+    </header>
+
+    <div class="copy-preview" id="copyPreview"></div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="daily">Daily Breakout Scan</button>
+      <button class="tab-btn" data-tab="timeframe">5D / 1M / 3M / 6M Top Gainers</button>
+      <button class="tab-btn" data-tab="movers1500">Potential 1500% Movers</button>
+    </div>
+
+    <!-- Tab 1: Daily Breakout -->
+    <div class="filter-panel" id="dailyPanel">
+      <div class="badges">
+        <span class="badge">Gain &gt; 4%</span>
+        <span class="badge">Volume &gt; 2x (10D Avg)</span>
+        <span class="badge">Close &gt; 9 EMA &amp; 20 EMA</span>
+        <span class="badge">10D Avg Vol &times; Price &gt; &#8377;2 Cr</span>
+      </div>
+    </div>
+
+    <!-- Tab 2: Multi-Timeframe Gainers -->
+    <div class="filter-panel hidden" id="timeframePanel">
+      <div class="tf-controls">
+        <div class="tf-mode-row">
+          <span class="tf-mode-label">Scan Mode:</span>
+          <button class="pill-btn active" data-tf="5d">5 Days (1W)</button>
+          <button class="pill-btn" data-tf="1m">1 Month (21D)</button>
+          <button class="pill-btn" data-tf="3m">3 Months (63D)</button>
+          <button class="pill-btn" data-tf="6m">6 Months (126D)</button>
+          <button class="pill-btn" data-tf="all">All 4 Combined</button>
+        </div>
+        <div class="tf-inputs-row">
+          <div class="field" id="field5d">
+            <label for="min5d">Min 5D Gain (%)</label>
+            <input type="number" id="min5d" value="10" step="1" />
+          </div>
+          <div class="field hidden" id="field1m">
+            <label for="min1m">Min 1M Gain (%)</label>
+            <input type="number" id="min1m" value="15" step="1" />
+          </div>
+          <div class="field hidden" id="field3m">
+            <label for="min3m">Min 3M Gain (%)</label>
+            <input type="number" id="min3m" value="25" step="1" />
+          </div>
+          <div class="field hidden" id="field6m">
+            <label for="min6m">Min 6M Gain (%)</label>
+            <input type="number" id="min6m" value="40" step="1" />
+          </div>
+          <div class="field">
+            <label for="minTurnover">Min 10D Avg Turnover (&#8377; Cr)</label>
+            <input type="number" id="minTurnover" value="2" min="2" step="1" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 3: Potential 1500% Movers -->
+    <div class="filter-panel hidden" id="movers1500Panel">
+      <div class="tf-controls">
+        <div class="tf-mode-row">
+          <span class="tf-mode-label">Quick View:</span>
+          <button class="pill-btn active" data-m1500="trigger">5%+ Today Trigger (Step 6)</button>
+          <button class="pill-btn" data-m1500="universe">Full 100%+ Universe (Step 5)</button>
+        </div>
+        <div class="tf-inputs-row">
+          <div class="field">
+            <label for="m1500DayMove">Min Today's Move (%)</label>
+            <input type="number" id="m1500DayMove" value="5" step="0.5" />
+          </div>
+          <div class="field">
+            <label for="m1500MinGrowth">Min Growth from 260D Low (%)</label>
+            <input type="number" id="m1500MinGrowth" value="100" min="100" step="10" />
+          </div>
+          <div class="field">
+            <label for="m1500MaxOffHigh">Max % Below Move High</label>
+            <input type="number" id="m1500MaxOffHigh" value="25" max="25" min="0" step="1" />
+          </div>
+          <div class="field">
+            <label for="m1500MinTurnover">Min 10D Avg Turnover (&#8377; Cr)</label>
+            <input type="number" id="m1500MinTurnover" value="2" min="2" step="1" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="card">
+        <div class="card-label">Trade Date</div>
+        <div class="card-value" id="tradeDate">Loading...</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Matching Stocks</div>
+        <div class="card-value" id="stockCount">-</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Last Updated (UTC)</div>
+        <div class="card-value" id="updatedAt" style="font-size:1rem;padding-top:4px;">-</div>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <input type="search" id="searchInput" placeholder="Filter by symbol..." />
+      <span class="subtitle">Click any column header to sort</span>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead id="tableHead"></thead>
+        <tbody id="tableBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    let dailyStocks = [];
+    let timeframeUniverse = [];
+    let movers1500Universe = [];
+
+    let activeTab = "daily";
+    let activeTf = "5d";
+    let sortKey = "pct_change";
+    let sortAsc = false;
+    let currentFiltered = [];
+
+    const fmtNum = (n) => Number(n).toLocaleString("en-IN");
+    const fmtDec = (n) => Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const fmtPctPill = (v) => {
+      if (v === null || v === undefined || Number.isNaN(v)) return "-";
+      const cls = v >= 0 ? "pill-green" : "pill-red";
+      const sign = v >= 0 ? "+" : "";
+      return `<span class="${cls}">${sign}${fmtDec(v)}%</span>`;
+    };
+
+    const DAILY_COLS = [
+      { key: "symbol", label: "Symbol" },
+      { key: "close", label: "Close (₹)" },
+      { key: "pct_change", label: "Change %" },
+      { key: "volume", label: "Volume" },
+      { key: "avg_vol_10d", label: "10D Avg Vol" },
+      { key: "vol_ratio", label: "Vol Ratio" },
+      { key: "ema_9", label: "9 EMA" },
+      { key: "ema_20", label: "20 EMA" },
+      { key: "avg_turnover_cr", label: "10D Avg Turnover (Cr)" }
+    ];
+
+    const TF_COLS = [
+      { key: "symbol", label: "Symbol" },
+      { key: "close", label: "Close (₹)" },
+      { key: "pct_change", label: "Today %" },
+      { key: "ret_5d", label: "5D %" },
+      { key: "ret_1m", label: "1M (21D) %" },
+      { key: "ret_3m", label: "3M (63D) %" },
+      { key: "ret_6m", label: "6M (126D) %" },
+      { key: "avg_turnover_cr", label: "10D Avg Turnover (Cr)" },
+      { key: "volume", label: "Volume" }
+    ];
+
+    const M1500_COLS = [
+      { key: "symbol", label: "Symbol" },
+      { key: "close", label: "Close (₹)" },
+      { key: "pct_change", label: "Today %" },
+      { key: "low_260d", label: "260D Low (₹)" },
+      { key: "move_high", label: "Move High (₹)" },
+      { key: "peak_growth_pct", label: "Peak Move %" },
+      { key: "off_high_pct", label: "Off High %" },
+      { key: "avg_turnover_cr", label: "10D Avg Turnover (Cr)" },
+      { key: "volume", label: "Volume" }
+    ];
+
+    function getCols() {
+      if (activeTab === "daily") return DAILY_COLS;
+      if (activeTab === "timeframe") return TF_COLS;
+      return M1500_COLS;
+    }
+
+    function syncTfInputs() {
+      document.getElementById("field5d").classList.toggle("hidden", !(activeTf === "5d" || activeTf === "all"));
+      document.getElementById("field1m").classList.toggle("hidden", !(activeTf === "1m" || activeTf === "all"));
+      document.getElementById("field3m").classList.toggle("hidden", !(activeTf === "3m" || activeTf === "all"));
+      document.getElementById("field6m").classList.toggle("hidden", !(activeTf === "6m" || activeTf === "all"));
+    }
+
+    function renderHeader() {
+      const cols = getCols();
+      document.getElementById("tableHead").innerHTML = "<tr>" + cols.map((c) => {
+        const isActive = c.key === sortKey;
+        const arrow = isActive ? (sortAsc ? " ▴" : " ▾") : "";
+        return `<th data-key="${c.key}" class="${isActive ? "active-sort" : ""}">${c.label}${arrow}</th>`;
+      }).join("") + "</tr>";
+
+      document.querySelectorAll("#tableHead th").forEach((th) => {
+        th.addEventListener("click", () => {
+          const key = th.dataset.key;
+          if (sortKey === key) sortAsc = !sortAsc;
+          else { sortKey = key; sortAsc = key === "symbol" || key === "off_high_pct"; }
+          render();
+        });
+      });
+    }
+
+    function render() {
+      renderHeader();
+      const q = document.getElementById("searchInput").value.trim().toUpperCase();
+
+      let list = [];
+      if (activeTab === "daily") {
+        list = dailyStocks.filter((s) => !q || s.symbol.toUpperCase().includes(q));
+      } else if (activeTab === "timeframe") {
+        const min5d = parseFloat(document.getElementById("min5d").value);
+        const min1m = parseFloat(document.getElementById("min1m").value);
+        const min3m = parseFloat(document.getElementById("min3m").value);
+        const min6m = parseFloat(document.getElementById("min6m").value);
+        const minTurn = parseFloat(document.getElementById("minTurnover").value) || 2;
+
+        list = timeframeUniverse.filter((s) => {
+          if (q && !s.symbol.toUpperCase().includes(q)) return false;
+          if ((s.avg_turnover_cr ?? 0) < minTurn) return false;
+          if (activeTf === "5d") return s.ret_5d !== null && (Number.isNaN(min5d) || s.ret_5d >= min5d);
+          if (activeTf === "1m") return s.ret_1m !== null && (Number.isNaN(min1m) || s.ret_1m >= min1m);
+          if (activeTf === "3m") return s.ret_3m !== null && (Number.isNaN(min3m) || s.ret_3m >= min3m);
+          if (activeTf === "6m") return s.ret_6m !== null && (Number.isNaN(min6m) || s.ret_6m >= min6m);
+          return (
+            s.ret_5d !== null && (Number.isNaN(min5d) || s.ret_5d >= min5d) &&
+            s.ret_1m !== null && (Number.isNaN(min1m) || s.ret_1m >= min1m) &&
+            s.ret_3m !== null && (Number.isNaN(min3m) || s.ret_3m >= min3m) &&
+            s.ret_6m !== null && (Number.isNaN(min6m) || s.ret_6m >= min6m)
+          );
+        });
+      } else {
+        const minDay = parseFloat(document.getElementById("m1500DayMove").value);
+        const minGrowth = parseFloat(document.getElementById("m1500MinGrowth").value);
+        const maxOffHigh = parseFloat(document.getElementById("m1500MaxOffHigh").value);
+        const minTurn = parseFloat(document.getElementById("m1500MinTurnover").value) || 2;
+
+        list = movers1500Universe.filter((s) => {
+          if (q && !s.symbol.toUpperCase().includes(q)) return false;
+          if ((s.avg_turnover_cr ?? 0) < minTurn) return false;
+          if (!Number.isNaN(minDay) && s.pct_change < minDay) return false;
+          if (!Number.isNaN(minGrowth) && s.peak_growth_pct < minGrowth) return false;
+          if (!Number.isNaN(maxOffHigh) && s.off_high_pct > maxOffHigh) return false;
+          return true;
+        });
+      }
+
+      currentFiltered = list.sort((a, b) => {
+        const av = a[sortKey] ?? -999999;
+        const bv = b[sortKey] ?? -999999;
+        if (typeof av === "string") return sortAsc ? av.localeCompare(bv) : bv.localeCompare(av);
+        return sortAsc ? av - bv : bv - av;
+      });
+
+      document.getElementById("stockCount").textContent = currentFiltered.length;
+
+      const tbody = document.getElementById("tableBody");
+      const cols = getCols();
+      if (!currentFiltered.length) {
+        tbody.innerHTML = `<tr><td colspan="${cols.length}" class="empty">No stocks match your current filters. Try lowering Min Today's Move % or clicking Full 100%+ Universe.</td></tr>`;
+        return;
+      }
+
+      if (activeTab === "daily") {
+        tbody.innerHTML = currentFiltered.map((s) => `
+          <tr>
+            <td><a class="sym-link" href="${s.tradingview_url}" target="_blank" rel="noopener">${s.symbol}</a></td>
+            <td>₹${fmtDec(s.close)}</td>
+            <td>${fmtPctPill(s.pct_change)}</td>
+            <td>${fmtNum(s.volume)}</td>
+            <td>${fmtNum(s.avg_vol_10d)}</td>
+            <td><span class="pill-blue">${fmtDec(s.vol_ratio)}x</span></td>
+            <td>₹${fmtDec(s.ema_9)}</td>
+            <td>₹${fmtDec(s.ema_20)}</td>
+            <td>₹${fmtDec(s.avg_turnover_cr)} Cr</td>
+          </tr>
+        `).join("");
+      } else if (activeTab === "timeframe") {
+        tbody.innerHTML = currentFiltered.map((s) => `
+          <tr>
+            <td><a class="sym-link" href="${s.tradingview_url}" target="_blank" rel="noopener">${s.symbol}</a></td>
+            <td>₹${fmtDec(s.close)}</td>
+            <td>${fmtPctPill(s.pct_change)}</td>
+            <td>${fmtPctPill(s.ret_5d)}</td>
+            <td>${fmtPctPill(s.ret_1m)}</td>
+            <td>${fmtPctPill(s.ret_3m)}</td>
+            <td>${fmtPctPill(s.ret_6m)}</td>
+            <td>₹${fmtDec(s.avg_turnover_cr)} Cr</td>
+            <td>${fmtNum(s.volume)}</td>
+          </tr>
+        `).join("");
+      } else {
+        tbody.innerHTML = currentFiltered.map((s) => `
+          <tr>
+            <td><a class="sym-link" href="${s.tradingview_url}" target="_blank" rel="noopener">${s.symbol}</a></td>
+            <td>₹${fmtDec(s.close)}</td>
+            <td>${fmtPctPill(s.pct_change)}</td>
+            <td>₹${fmtDec(s.low_260d)}</td>
+            <td>₹${fmtDec(s.move_high)}</td>
+            <td><span class="pill-green">+${fmtDec(s.peak_growth_pct)}%</span></td>
+            <td><span class="pill-amber">-${fmtDec(s.off_high_pct)}%</span></td>
+            <td>₹${fmtDec(s.avg_turnover_cr)} Cr</td>
+            <td>${fmtNum(s.volume)}</td>
+          </tr>
+        `).join("");
+      }
+    }
+
+    function copyText(text, btn, originalLabel) {
+      const done = () => {
+        btn.classList.add("btn-copied");
+        btn.textContent = `Copied ${currentFiltered.length} symbols ✓`;
+        const box = document.getElementById("copyPreview");
+        box.textContent = "Copied to clipboard: " + text;
+        box.classList.add("show");
+        setTimeout(() => {
+          btn.classList.remove("btn-copied");
+          btn.textContent = originalLabel;
+        }, 2200);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+      } else {
+        fallbackCopy(text, done);
+      }
+    }
+
+    function fallbackCopy(text, cb) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      cb();
+    }
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeTab = btn.dataset.tab;
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        document.getElementById("dailyPanel").classList.toggle("hidden", activeTab !== "daily");
+        document.getElementById("timeframePanel").classList.toggle("hidden", activeTab !== "timeframe");
+        document.getElementById("movers1500Panel").classList.toggle("hidden", activeTab !== "movers1500");
+        sortKey = activeTab === "timeframe" ? (activeTf === "all" ? "ret_5d" : `ret_${activeTf}`) : "pct_change";
+        sortAsc = false;
+        render();
+      });
+    });
+
+    document.querySelectorAll(".pill-btn[data-tf]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeTf = btn.dataset.tf;
+        document.querySelectorAll(".pill-btn[data-tf]").forEach((b) => b.classList.toggle("active", b === btn));
+        syncTfInputs();
+        sortKey = activeTf === "all" ? "ret_5d" : `ret_${activeTf}`;
+        sortAsc = false;
+        render();
+      });
+    });
+
+    document.querySelectorAll(".pill-btn[data-m1500]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".pill-btn[data-m1500]").forEach((b) => b.classList.toggle("active", b === btn));
+        const dayInput = document.getElementById("m1500DayMove");
+        if (btn.dataset.m1500 === "trigger") {
+          dayInput.value = "5";
+          sortKey = "pct_change";
+        } else {
+          dayInput.value = "";
+          sortKey = "peak_growth_pct";
+        }
+        sortAsc = false;
+        render();
+      });
+    });
+
+    [
+      "searchInput", "min5d", "min1m", "min3m", "min6m", "minTurnover",
+      "m1500DayMove", "m1500MinGrowth", "m1500MaxOffHigh", "m1500MinTurnover"
+    ].forEach((id) => {
+      document.getElementById(id).addEventListener("input", render);
+    });
+
+    document.getElementById("copyPlainBtn").addEventListener("click", (e) => {
+      if (!currentFiltered.length) return;
+      copyText(currentFiltered.map((s) => s.symbol).join(", "), e.currentTarget, "Copy Symbols (CSV)");
+    });
+
+    document.getElementById("copyNseBtn").addEventListener("click", (e) => {
+      if (!currentFiltered.length) return;
+      copyText(currentFiltered.map((s) => `NSE:${s.symbol}`).join(", "), e.currentTarget, "Copy NSE: Format");
+    });
+
+    document.getElementById("downloadBtn").addEventListener("click", () => {
+      if (!currentFiltered.length) return;
+      const cols = getCols();
+      const header = cols.map((c) => c.key).join(",");
+      const rows = currentFiltered.map((s) => cols.map((c) => s[c.key] ?? "").join(","));
+      const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = activeTab === "daily" ? "nse_daily_breakouts.csv" : (activeTab === "timeframe" ? `nse_gainers_${activeTf}.csv` : "nse_potential_1500_movers.csv");
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    fetch("./screener_results.json?t=" + Date.now())
+      .then((r) => r.json())
+      .then((data) => {
+        document.getElementById("tradeDate").textContent = data.trade_date || "-";
+        document.getElementById("updatedAt").textContent = (data.generated_at_utc || "-").replace("T", " ").replace("Z", " UTC");
+        dailyStocks = data.stocks || [];
+        timeframeUniverse = data.timeframe_universe || [];
+        movers1500Universe = data.movers_1500_universe || [];
+        syncTfInputs();
+        render();
+      })
+      .catch(() => {
+        document.getElementById("tableBody").innerHTML =
+          '<tr><td colspan="9" class="empty">Could not load screener_results.json yet. Run the GitHub Actions workflow once with <strong>backfill_days = 400</strong>.</td></tr>';
+      });
+  </script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+name: Daily NSE EOD Screener
+
+on:
+  schedule:
+    # Runs Monday-Friday at 13:30 UTC (7:00 PM IST, after NSE publishes UDiFF Bhavcopy)
+    - cron: "30 13 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      backfill_days:
+        description: "Calendar days to backfill (set 400 on your very first run for 260 trading days, 0 for daily update)"
+        required: false
+        default: "0"
+
+permissions:
+  contents: write
+
+jobs:
+  update-screener:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run NSE EOD screener
+        run: |
+          BACKFILL="${{ github.event.inputs.backfill_days || '0' }}"
+          if [ "$BACKFILL" != "0" ]; then
+            python nse_screener.py --backfill "$BACKFILL"
+          else
+            python nse_screener.py
+          fi
+
+      - name: Commit and push updated data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/nse_history.parquet docs/screener_results.json docs/screener_results.csv
+          if git diff --cached --quiet; then
+            echo "No new NSE trading data to commit."
+          else
+            git commit -m "Update NSE EOD screener ($(date -u +'%Y-%m-%d'))"
+            git push
+          fi
