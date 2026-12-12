@@ -1,6 +1,6 @@
 {
   "trade_date": "2026-12-11",
-  "generated_at_utc": "2026-12-11T22:45:36Z",
+  "generated_at_utc": "2026-12-12T00:04:40Z",
   "filters": {
     "min_pct_change": 4.0,
     "min_volume_multiplier": 2.0,
@@ -24423,5 +24423,77 @@
       "avg_turnover_cr": 15.96,
       "tradingview_url": "https://www.tradingview.com/chart/?symbol=NSE:HINDOILEXP"
     }
-  ]
+  ],
+  "ep_candidates_count": 4,
+  "ep_candidates": [
+    {
+      "symbol": "HPL",
+      "close": 329.17,
+      "open": 300.4,
+      "prev_close": 288.4,
+      "gap_pct": 4.16,
+      "pct_change": 14.14,
+      "volume": 45127891,
+      "avg_vol_10d": 438693,
+      "vol_ratio": 102.87,
+      "avg_turnover_cr": 14.44,
+      "tradingview_url": "https://www.tradingview.com/chart/?symbol=NSE:HPL",
+      "has_earnings": false,
+      "earnings_headline": null,
+      "earnings_date": null,
+      "earnings_pdf_url": null
+    },
+    {
+      "symbol": "ORICONENT",
+      "close": 56.9,
+      "open": 56.0,
+      "prev_close": 52.93,
+      "gap_pct": 5.8,
+      "pct_change": 7.5,
+      "volume": 5245399,
+      "avg_vol_10d": 770589,
+      "vol_ratio": 6.81,
+      "avg_turnover_cr": 4.38,
+      "tradingview_url": "https://www.tradingview.com/chart/?symbol=NSE:ORICONENT",
+      "has_earnings": false,
+      "earnings_headline": null,
+      "earnings_date": null,
+      "earnings_pdf_url": null
+    },
+    {
+      "symbol": "PATELENG",
+      "close": 25.8,
+      "open": 24.95,
+      "prev_close": 24.26,
+      "gap_pct": 2.84,
+      "pct_change": 6.35,
+      "volume": 81621014,
+      "avg_vol_10d": 10506946,
+      "vol_ratio": 7.77,
+      "avg_turnover_cr": 27.11,
+      "tradingview_url": "https://www.tradingview.com/chart/?symbol=NSE:PATELENG",
+      "has_earnings": false,
+      "earnings_headline": null,
+      "earnings_date": null,
+      "earnings_pdf_url": null
+    },
+    {
+      "symbol": "CARBORUNIV",
+      "close": 1088.9,
+      "open": 1122.0,
+      "prev_close": 1035.2,
+      "gap_pct": 8.38,
+      "pct_change": 5.19,
+      "volume": 13532906,
+      "avg_vol_10d": 394819,
+      "vol_ratio": 34.28,
+      "avg_turnover_cr": 42.99,
+      "tradingview_url": "https://www.tradingview.com/chart/?symbol=NSE:CARBORUNIV",
+      "has_earnings": false,
+      "earnings_headline": null,
+      "earnings_date": null,
+      "earnings_pdf_url": null
+    }
+  ],
+  "bse_earnings_available": false
 }

@@ -237,6 +237,7 @@
       <button class="tab-btn active" data-tab="daily">Daily Breakout Scan</button>
       <button class="tab-btn" data-tab="timeframe">5D / 1M / 3M / 6M Top Gainers</button>
       <button class="tab-btn" data-tab="movers1500">Potential 1500% Movers</button>
+      <button class="tab-btn" data-tab="ep">EP Scanner</button>
     </div>
 
     <!-- Tab 1: Daily Breakout -->
@@ -314,6 +315,35 @@
       </div>
     </div>
 
+    <!-- Tab 4: EP Scanner -->
+    <div class="filter-panel hidden" id="epPanel">
+      <div class="tf-controls">
+        <div class="tf-mode-row">
+          <span class="tf-mode-label">Quick View:</span>
+          <button class="pill-btn active" data-ep="earnings">Earnings EP Only (Default)</button>
+          <button class="pill-btn" data-ep="all">All Gap-Up EPs</button>
+        </div>
+        <div class="tf-inputs-row">
+          <div class="field">
+            <label for="epMinGap">Min Gap Up (%)</label>
+            <input type="number" id="epMinGap" value="2" min="0" step="0.5" />
+          </div>
+          <div class="field">
+            <label for="epMinGain">Min Close Gain (%)</label>
+            <input type="number" id="epMinGain" value="4" min="0" step="0.5" />
+          </div>
+          <div class="field">
+            <label for="epMinVolRatio">Min Vol Ratio (x)</label>
+            <input type="number" id="epMinVolRatio" value="2" min="0" step="0.1" />
+          </div>
+          <div class="field">
+            <label for="epMinTurnover">Min 10D Avg Turnover (₹ Cr)</label>
+            <input type="number" id="epMinTurnover" value="2" min="0" step="0.5" />
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="stats">
       <div class="card">
         <div class="card-label">Trade Date</div>
@@ -330,7 +360,7 @@
     </div>
 
     <div class="toolbar">
-      <input type="search" id="searchInput" placeholder="Filter by symbol..." />
+      <input type="search" id="searchInput" aria-label="Filter by symbol" placeholder="Filter by symbol..." />
       <span class="subtitle">Click any column header to sort</span>
     </div>
 
@@ -346,12 +376,14 @@
     let dailyStocks = [];
     let timeframeUniverse = [];
     let movers1500Universe = [];
+    let epUniverse = [];
 
     let activeTab = "daily";
     let activeTf = "5d";
     let sortKey = "pct_change";
     let sortAsc = false;
     let currentFiltered = [];
+    let activeEp = "earnings";
 
     const fmtNum = (n) => Number(n).toLocaleString("en-IN");
     const fmtDec = (n) => Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -398,9 +430,20 @@
       { key: "volume", label: "Volume" }
     ];
 
+    const EP_COLS = [
+      { key: "symbol", label: "Symbol" },
+      { key: "close", label: "Close (₹)" },
+      { key: "gap_pct", label: "Gap Up %" },
+      { key: "pct_change", label: "Change %" },
+      { key: "vol_ratio", label: "Vol Ratio" },
+      { key: "avg_turnover_cr", label: "10D Avg Turnover (Cr)" },
+      { key: "earnings", label: "Earnings" }
+    ];
+
     function getCols() {
       if (activeTab === "daily") return DAILY_COLS;
       if (activeTab === "timeframe") return TF_COLS;
+      if (activeTab === "ep") return EP_COLS;
       return M1500_COLS;
     }
 
@@ -457,6 +500,21 @@
             s.ret_6m !== null && (Number.isNaN(min6m) || s.ret_6m >= min6m)
           );
         });
+      } else if (activeTab === "ep") {
+        const minGap = parseFloat(document.getElementById("epMinGap").value);
+        const minGain = parseFloat(document.getElementById("epMinGain").value);
+        const minVolRatio = parseFloat(document.getElementById("epMinVolRatio").value);
+        const minTurn = parseFloat(document.getElementById("epMinTurnover").value) || 2;
+
+        list = epUniverse.filter((s) => {
+          if (q && !s.symbol.toUpperCase().includes(q)) return false;
+          if ((s.avg_turnover_cr ?? 0) < minTurn) return false;
+          if (activeEp === "earnings" && s.has_earnings !== true) return false;
+          if (!Number.isNaN(minGap) && s.gap_pct < minGap) return false;
+          if (!Number.isNaN(minGain) && s.pct_change < minGain) return false;
+          if (!Number.isNaN(minVolRatio) && s.vol_ratio < minVolRatio) return false;
+          return true;
+        });
       } else {
         const minDay = parseFloat(document.getElementById("m1500DayMove").value);
         const minGrowth = parseFloat(document.getElementById("m1500MinGrowth").value);
@@ -474,8 +532,8 @@
       }
 
       currentFiltered = list.sort((a, b) => {
-        const av = a[sortKey] ?? -999999;
-        const bv = b[sortKey] ?? -999999;
+        const av = (sortKey === "earnings" ? a.has_earnings : a[sortKey]) ?? -999999;
+        const bv = (sortKey === "earnings" ? b.has_earnings : b[sortKey]) ?? -999999;
         if (typeof av === "string") return sortAsc ? av.localeCompare(bv) : bv.localeCompare(av);
         return sortAsc ? av - bv : bv - av;
       });
@@ -517,6 +575,23 @@
             <td>${fmtNum(s.volume)}</td>
           </tr>
         `).join("");
+      } else if (activeTab === "ep") {
+        tbody.innerHTML = currentFiltered.map((s) => {
+          const earnings = s.has_earnings
+            ? (s.earnings_pdf_url
+                ? `<a class="pill-green" href="${s.earnings_pdf_url}" target="_blank" rel="noopener">Earnings ✓ PDF</a>`
+                : `<span class="pill-green">Earnings ✓</span>`)
+            : `<span class="pill-red">No match</span>`;
+          return `<tr>
+            <td><a class="sym-link" href="${s.tradingview_url}" target="_blank" rel="noopener">${s.symbol}</a></td>
+            <td>₹${fmtDec(s.close)}</td>
+            <td>${fmtPctPill(s.gap_pct)}</td>
+            <td>${fmtPctPill(s.pct_change)}</td>
+            <td><span class="pill-blue">${fmtDec(s.vol_ratio)}x</span></td>
+            <td>₹${fmtDec(s.avg_turnover_cr)} Cr</td>
+            <td>${earnings}</td>
+          </tr>`;
+        }).join("");
       } else {
         tbody.innerHTML = currentFiltered.map((s) => `
           <tr>
@@ -572,6 +647,7 @@
         document.getElementById("dailyPanel").classList.toggle("hidden", activeTab !== "daily");
         document.getElementById("timeframePanel").classList.toggle("hidden", activeTab !== "timeframe");
         document.getElementById("movers1500Panel").classList.toggle("hidden", activeTab !== "movers1500");
+        document.getElementById("epPanel").classList.toggle("hidden", activeTab !== "ep");
         sortKey = activeTab === "timeframe" ? (activeTf === "all" ? "ret_5d" : `ret_${activeTf}`) : "pct_change";
         sortAsc = false;
         render();
@@ -605,9 +681,29 @@
       });
     });
 
+    document.querySelectorAll(".pill-btn[data-ep]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeEp = btn.dataset.ep;
+        document.querySelectorAll(".pill-btn[data-ep]").forEach((b) => b.classList.toggle("active", b === btn));
+        if (activeEp === "earnings") {
+          document.getElementById("epMinGap").value = "2";
+          document.getElementById("epMinGain").value = "4";
+          document.getElementById("epMinVolRatio").value = "2";
+        } else {
+          document.getElementById("epMinGap").value = "2";
+          document.getElementById("epMinGain").value = "4";
+          document.getElementById("epMinVolRatio").value = "2";
+        }
+        sortKey = "pct_change";
+        sortAsc = false;
+        render();
+      });
+    });
+
     [
       "searchInput", "min5d", "min1m", "min3m", "min6m", "minTurnover",
-      "m1500DayMove", "m1500MinGrowth", "m1500MaxOffHigh", "m1500MinTurnover"
+      "m1500DayMove", "m1500MinGrowth", "m1500MaxOffHigh", "m1500MinTurnover",
+      "epMinGap", "epMinGain", "epMinVolRatio", "epMinTurnover"
     ].forEach((id) => {
       document.getElementById(id).addEventListener("input", render);
     });
@@ -626,12 +722,21 @@
       if (!currentFiltered.length) return;
       const cols = getCols();
       const header = cols.map((c) => c.key).join(",");
-      const rows = currentFiltered.map((s) => cols.map((c) => s[c.key] ?? "").join(","));
+      const rows = currentFiltered.map((s) => cols.map((c) => {
+        if (activeTab === "ep" && c.key === "earnings") return s.has_earnings ? "Earnings" : "No match";
+        return s[c.key] ?? "";
+      }).join(","));
       const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = activeTab === "daily" ? "nse_daily_breakouts.csv" : (activeTab === "timeframe" ? `nse_gainers_${activeTf}.csv` : "nse_potential_1500_movers.csv");
+      a.download = activeTab === "daily"
+        ? "nse_daily_breakouts.csv"
+        : activeTab === "timeframe"
+          ? `nse_gainers_${activeTf}.csv`
+          : activeTab === "ep"
+            ? "nse_ep_scanner.csv"
+            : "nse_potential_1500_movers.csv";
       a.click();
       URL.revokeObjectURL(url);
     });
@@ -644,6 +749,7 @@
         dailyStocks = data.stocks || [];
         timeframeUniverse = data.timeframe_universe || [];
         movers1500Universe = data.movers_1500_universe || [];
+        epUniverse = data.ep_candidates || [];
         syncTfInputs();
         render();
       })

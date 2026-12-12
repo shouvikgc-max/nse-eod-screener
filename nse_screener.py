@@ -22,6 +22,13 @@ historical dataset (up to 300 trading days), and outputs three datasets to JSON/
      - (10-day average volume * Close) > INR 2 Crore
      - Interactive 1-day move filter (e.g. >= 5% today) applied live in the UI
 
+  4. Episodic Pivot Scanner (`ep_candidates`):
+     - Gap up >= 2% from the previous close
+     - Daily gain > 4%
+     - Today's volume > 2x the previous 10-day average volume
+     - (10-day average volume * Close) > INR 2 Crore
+     - Flags stocks with upcoming earnings announcements (BSE)
+
 Usage:
   # First-time setup: backfill last 400 calendar days (~265-275 NSE trading days)
   python nse_screener.py --backfill 400
@@ -161,6 +168,11 @@ def normalize_bhavcopy(
         raise ValueError(f"Unexpected Bhavcopy schema; missing columns: {missing}")
 
     df = raw[list(required.keys())].rename(columns=required).copy()
+    if "ISIN" in raw.columns:
+        df["isin"] = raw.loc[df.index, "ISIN"].astype(str).str.strip().str.upper()
+    else:
+        df["isin"] = None
+
     df["symbol"] = df["symbol"].astype(str).str.strip()
     df["series"] = df["series"].astype(str).str.strip()
 
@@ -179,7 +191,10 @@ def normalize_bhavcopy(
 def load_history(history_path: Path) -> pd.DataFrame:
     """Load existing historical OHLCV data from Parquet if present."""
     if history_path.exists():
-        return pd.read_parquet(history_path)
+        history = pd.read_parquet(history_path)
+        if "isin" not in history.columns:
+            history["isin"] = None
+        return history
     return pd.DataFrame(
         columns=["date", "symbol", "series", "open", "high", "low", "close", "prev_close", "volume"]
     )
@@ -284,7 +299,7 @@ def _compute_1500_movers(
 
 def run_screener(
     history: pd.DataFrame,
-) -> tuple[str, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+) -> tuple[str, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, bool]:
     """Compute indicators across all stocks and return all three scan datasets."""
     if history.empty:
         raise ValueError("Historical dataset is empty. Run with --backfill 400 first.")
@@ -323,6 +338,9 @@ def run_screener(
     today_df["avg_turnover_cr"] = today_df["avg_turnover_inr"] / 1e7
     today_df["tradingview_url"] = today_df["symbol"].map(
         lambda sym: f"https://www.tradingview.com/chart/?symbol=NSE:{sym}"
+    )
+    today_df["gap_pct"] = (
+        (today_df["open"] - today_df["prev_close"]) / today_df["prev_close"] * 100.0
     )
 
     # Scan 1: Daily Breakout Screener
@@ -368,7 +386,35 @@ def run_screener(
     # Scan 3: Potential 1500% Movers Universe
     movers_1500 = _compute_1500_movers(df, today_df)
 
-    return latest_date, daily_matched, timeframe_universe, movers_1500
+    # Scan 4: Episodic Pivot candidates
+    ep_mask = (
+        (today_df["gap_pct"] >= 2.0)
+        & (today_df["pct_change"] >= 4.0)
+        & (today_df["volume"] >= 2.0 * today_df["avg_vol_10d"])
+        & (today_df["avg_turnover_inr"] > MIN_AVG_TURNOVER_INR)
+    )
+    earnings_matches, bse_available = fetch_bse_earnings_symbols(str(latest_date), df)
+
+    ep_cols = [
+        "symbol", "close", "open", "prev_close", "gap_pct", "pct_change",
+        "volume", "avg_vol_10d", "vol_ratio", "avg_turnover_cr", "tradingview_url",
+    ]
+    ep_candidates = today_df[ep_mask][ep_cols].copy()
+    ep_candidates["has_earnings"] = ep_candidates["symbol"].isin(earnings_matches)
+    ep_candidates["earnings_headline"] = ep_candidates["symbol"].map(
+        lambda sym: earnings_matches.get(sym, {}).get("earnings_headline")
+    )
+    ep_candidates["earnings_date"] = ep_candidates["symbol"].map(
+        lambda sym: earnings_matches.get(sym, {}).get("earnings_date")
+    )
+    ep_candidates["earnings_pdf_url"] = ep_candidates["symbol"].map(
+        lambda sym: earnings_matches.get(sym, {}).get("earnings_pdf_url")
+    )
+    ep_candidates = ep_candidates.sort_values(
+        ["has_earnings", "pct_change"], ascending=[False, False]
+    ).reset_index(drop=True)
+
+    return latest_date, daily_matched, timeframe_universe, movers_1500, ep_candidates, bse_available
 
 
 def _clean_records(df: pd.DataFrame, float_cols: Iterable[str]) -> list[dict]:
@@ -390,13 +436,16 @@ def write_outputs(
     daily_matched: pd.DataFrame,
     timeframe_universe: pd.DataFrame,
     movers_1500: pd.DataFrame,
+    ep_candidates: pd.DataFrame,
+    bse_earnings_available: bool,
     out_dir: Path,
 ) -> None:
     """Write all screener datasets to JSON (for frontend) and CSV."""
     out_dir.mkdir(parents=True, exist_ok=True)
 
     float_cols = (
-        "close", "prev_close", "pct_change", "vol_ratio",
+        "close", "open", "prev_close", "gap_pct", "pct_change", "vol_ratio",
+
         "ema_9", "ema_20", "avg_turnover_cr", "ret_5d", "ret_1m", "ret_3m", "ret_6m",
         "low_260d", "move_high", "peak_growth_pct", "cur_growth_pct", "off_high_pct",
     )
@@ -427,6 +476,9 @@ def write_outputs(
         "timeframe_universe": tf_records,
         "movers_1500_count": len(m1500_records),
         "movers_1500_universe": m1500_records,
+        "ep_candidates_count": len(ep_candidates),
+        "ep_candidates": _clean_records(ep_candidates, float_cols),
+        "bse_earnings_available": bse_earnings_available,
     }
 
     json_path = out_dir / "screener_results.json"
@@ -442,6 +494,112 @@ def write_outputs(
         latest_date,
         json_path,
     )
+
+
+def fetch_bse_earnings_symbols(latest_date_str: str, nse_history: pd.DataFrame | None = None) -> tuple[dict[str, dict], bool]:
+    """Fetch recent BSE Result announcements and map matching securities to NSE symbols."""
+    available = False
+    try:
+        latest_date = datetime.strptime(latest_date_str, "%Y-%m-%d").date()
+        prev_date = latest_date - timedelta(days=3)
+        headers = {
+            "User-Agent": NSE_HEADERS["User-Agent"],
+            "Referer": "https://www.bseindia.com/",
+        }
+
+        announcements: list[dict] = []
+        for page in range(1, 101):
+            resp = requests.get(
+                "https://api.bseindia.com/BseIndiaAPI/api/AnnSubCategoryGetData/w",
+                headers=headers,
+                params={
+                    "pageno": page,
+                    "strCat": "Result",
+                    "strPrevDate": prev_date.strftime("%Y%m%d"),
+                    "strToDate": latest_date.strftime("%Y%m%d"),
+                    "strScrip": "",
+                    "strSearch": "P",
+                    "strType": "C",
+                    "subcategory": "",
+                },
+                timeout=20,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+            table = payload.get("Table") or payload.get("Table1") or []
+            if not table:
+                break
+            announcements.extend(table)
+
+        isin_by_scrip: dict[str, str] = {}
+        for offset in range(8):
+            bhav_date = latest_date - timedelta(days=offset)
+            if bhav_date.weekday() >= 5:
+                continue
+            bhav_url = (
+                "https://www.bseindia.com/download/BhavCopy/Equity/"
+                f"BhavCopy_BSE_CM_0_0_0_{bhav_date.strftime('%Y%m%d')}_F_0000.CSV"
+            )
+            try:
+                bhav_resp = requests.get(bhav_url, headers=headers, timeout=20)
+                if bhav_resp.status_code != 200:
+                    continue
+                bhav = pd.read_csv(io.BytesIO(bhav_resp.content), low_memory=False)
+                if "FinInstrmId" not in bhav.columns or "ISIN" not in bhav.columns:
+                    continue
+                bhav["scrip"] = bhav["FinInstrmId"].astype(str).str.replace(r"\.0$", "", regex=True).str.strip()
+                bhav["ISIN"] = bhav["ISIN"].astype(str).str.strip().str.upper()
+                isin_by_scrip = bhav.set_index("scrip")["ISIN"].drop_duplicates().to_dict()
+                if isin_by_scrip:
+                    break
+            except (requests.RequestException, pd.errors.ParserError, UnicodeDecodeError):
+                continue
+
+        if nse_history is not None and not nse_history.empty and "isin" in nse_history.columns:
+            symbol_by_isin = (
+                nse_history[nse_history["date"] == latest_date_str]
+                .dropna(subset=["isin"])
+                .drop_duplicates("isin")
+                .set_index("isin")["symbol"]
+                .to_dict()
+            )
+        else:
+            symbol_by_isin = {}
+
+        matches: dict[str, dict] = {}
+        lookback_days = 3 if latest_date.weekday() == 0 else 1
+        valid_dates = {latest_date - timedelta(days=i) for i in range(lookback_days + 1)}
+        for item in announcements:
+            scrip = str(item.get("SCRIP_CD", "")).strip().replace(".0", "")
+            isin = isin_by_scrip.get(scrip)
+            symbol = symbol_by_isin.get(isin) if isin else None
+            if not symbol:
+                continue
+
+            news_date = pd.to_datetime(item.get("NEWS_DT"), errors="coerce")
+            if pd.isna(news_date):
+                continue
+            news_date_obj = news_date.date()
+            if news_date_obj not in valid_dates:
+                continue
+
+            attachment = str(item.get("ATTACHMENTNAME") or "").strip()
+            pdf_url = (
+                "https://www.bseindia.com/xml-data/corpfiling/AttachLive/" + attachment
+                if attachment and attachment.lower() != "nan"
+                else None
+            )
+            matches[str(symbol)] = {
+                "earnings_headline": str(item.get("NEWSSUB") or "").strip(),
+                "earnings_date": news_date_obj.strftime("%Y-%m-%d"),
+                "earnings_pdf_url": pdf_url,
+            }
+
+        available = bool(isin_by_scrip)
+        return matches, available
+    except Exception as exc:
+        log.warning("BSE earnings fetch unavailable: %s", exc)
+        return {}, False
 
 
 def parse_args() -> argparse.Namespace:
@@ -520,8 +678,8 @@ def main() -> None:
     else:
         log.info("No new trading day found; re-running screener on latest stored date.")
 
-    latest_date, daily_matched, timeframe_universe, movers_1500 = run_screener(history)
-    write_outputs(latest_date, daily_matched, timeframe_universe, movers_1500, args.out_dir)
+    latest_date, daily_matched, timeframe_universe, movers_1500, ep_candidates, bse_available = run_screener(history)
+    write_outputs(latest_date, daily_matched, timeframe_universe, movers_1500, ep_candidates, bse_available, args.out_dir)
 
 
 if __name__ == "__main__":
