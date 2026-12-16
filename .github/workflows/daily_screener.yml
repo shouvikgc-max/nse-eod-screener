@@ -46,7 +46,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/nse_history.parquet docs/screener_results.json docs/screener_results.csv
+          git add data/nse_history.parquet data/index_history.parquet docs/screener_results.json docs/screener_results.csv
           if git diff --cached --quiet; then
             echo "No new NSE trading data to commit."
           else

@@ -3,7 +3,7 @@
 NSE Cash Market End-of-Day (EOD) Stock Screener
 -----------------------------------------------
 Downloads official NSE UDiFF Cash Market Bhavcopy files, maintains a rolling
-historical dataset (up to 300 trading days), and outputs three datasets to JSON/CSV:
+historical dataset (up to 300 trading days), and outputs scanner datasets to JSON/CSV:
 
   1. Daily Breakout Scan (`stocks`):
      - Daily gain > 4%
@@ -29,6 +29,10 @@ historical dataset (up to 300 trading days), and outputs three datasets to JSON/
      - (10-day average volume * Close) > INR 2 Crore
      - Flags stocks with upcoming earnings announcements (BSE)
 
+  5. Weekly 9/21 EMA Reclaim (`weekly_ema_reclaim`):
+     - Completed weekly bars reclaiming the weekly 9 EMA or 21 EMA
+     - Requires 21 weekly bars and 10D average turnover above INR 2 Crore
+
 Usage:
   # First-time setup: backfill last 400 calendar days (~265-275 NSE trading days)
   python nse_screener.py --backfill 400
@@ -48,6 +52,7 @@ import zipfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Iterable
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
@@ -64,6 +69,10 @@ BHAVCOPY_URL = (
     "https://nsearchives.nseindia.com/content/cm/"
     "BhavCopy_NSE_CM_0_0_0_{ymd}_F_0000.csv.zip"
 )
+INDEX_CLOSE_URL = (
+    "https://nsearchives.nseindia.com/content/indices/ind_close_all_{dmy}.csv"
+)
+MARKET_REGIME_INDEX = "Nifty MidSmallcap 400"
 
 # Browser-like headers required to avoid NSE bot blocks
 NSE_HEADERS = {
@@ -85,6 +94,10 @@ EMA_FAST = 9
 EMA_SLOW = 20
 AVG_VOL_WINDOW = 10
 MIN_AVG_TURNOVER_INR = 20_000_000.0  # INR 2 Crore
+WEEKLY_EMA_FAST = 9
+WEEKLY_EMA_SLOW = 21
+WEEKLY_MIN_BARS = 21
+WEEKLY_AVG_VOL_WINDOW = 10
 
 # Trading-day lookbacks
 TRADING_DAYS_5D = 5
@@ -297,10 +310,123 @@ def _compute_1500_movers(
     )
 
 
+def _compute_weekly_ema_reclaim(
+    df: pd.DataFrame,
+    latest_date_str: str,
+) -> tuple[str | None, pd.DataFrame]:
+    """Find liquid stocks whose latest completed weekly bar reclaims a weekly EMA."""
+    if df.empty:
+        return None, pd.DataFrame()
+
+    latest_date = datetime.strptime(str(latest_date_str), "%Y-%m-%d").date()
+    ist_now = datetime.now(ZoneInfo("Asia/Kolkata"))
+    latest_completed_week = max(
+        (
+            pd.Timestamp(day).date() + timedelta(days=4 - pd.Timestamp(day).weekday())
+            for day in pd.to_datetime(df["date"]).dt.date
+            if pd.Timestamp(day).weekday() < 5
+            and (
+                latest_date >= pd.Timestamp(day).date() + timedelta(days=4 - pd.Timestamp(day).weekday())
+                or ist_now.date() > pd.Timestamp(day).date() + timedelta(days=4 - pd.Timestamp(day).weekday())
+                or (
+                    ist_now.date() == pd.Timestamp(day).date() + timedelta(days=4 - pd.Timestamp(day).weekday())
+                    and ist_now.hour >= 16
+                )
+            )
+        ),
+        default=None,
+    )
+    if latest_completed_week is None:
+        return None, pd.DataFrame()
+
+    daily = df.copy()
+    daily["date"] = pd.to_datetime(daily["date"])
+    daily = daily[daily["date"].dt.date <= latest_date].copy()
+    daily["week_ending"] = daily["date"].dt.normalize() + pd.to_timedelta(
+        4 - daily["date"].dt.weekday, unit="D"
+    )
+    daily = daily[daily["week_ending"].dt.date <= latest_completed_week]
+    daily = daily.sort_values(["symbol", "date"])
+    weekly = (
+        daily.groupby(["symbol", "week_ending"], sort=False)
+        .agg(
+            series=("series", "last"),
+            open=("open", "first"),
+            high=("high", "max"),
+            low=("low", "min"),
+            close=("close", "last"),
+            volume=("volume", "sum"),
+            avg_vol_10d=("avg_vol_10d", "last"),
+            week_last_date=("date", "max"),
+        )
+        .reset_index()
+        .sort_values(["symbol", "week_ending"])
+    )
+    grouped = weekly.groupby("symbol", sort=False)
+    weekly["w_ema_9"] = grouped["close"].transform(
+        lambda values: values.ewm(span=WEEKLY_EMA_FAST, adjust=False).mean()
+    )
+    weekly["w_ema_21"] = grouped["close"].transform(
+        lambda values: values.ewm(span=WEEKLY_EMA_SLOW, adjust=False).mean()
+    )
+    weekly["w_avg_vol_10w"] = grouped["volume"].transform(
+        lambda values: values.shift(1).rolling(
+            WEEKLY_AVG_VOL_WINDOW, min_periods=WEEKLY_AVG_VOL_WINDOW
+        ).mean()
+    )
+    weekly["prev_week_close"] = grouped["close"].shift(1)
+    weekly["weeks_used"] = grouped["close"].cumcount() + 1
+    last_weeks = weekly[
+        weekly["week_ending"].dt.date == latest_completed_week
+    ].groupby("symbol", sort=False).tail(1).copy()
+
+    hit_9 = (
+        (last_weeks["open"] > last_weeks["w_ema_9"])
+        & (last_weeks["low"] <= last_weeks["w_ema_9"])
+        & (last_weeks["close"] > last_weeks["w_ema_9"])
+    )
+    hit_21 = (
+        (last_weeks["open"] > last_weeks["w_ema_21"])
+        & (last_weeks["low"] <= last_weeks["w_ema_21"])
+        & (last_weeks["close"] > last_weeks["w_ema_21"])
+    )
+    last_weeks["ema_hit"] = ""
+    last_weeks.loc[hit_9 & hit_21, "ema_hit"] = "9 & 21 EMA"
+    last_weeks.loc[hit_9 & ~hit_21, "ema_hit"] = "9 EMA"
+    last_weeks.loc[hit_21 & ~hit_9, "ema_hit"] = "21 EMA"
+    matched_ema = last_weeks["w_ema_9"].where(hit_9 & ~hit_21, last_weeks["w_ema_21"])
+    last_weeks["squat_pct"] = (matched_ema - last_weeks["low"]) / matched_ema * 100.0
+    last_weeks["week_pct_change"] = (
+        (last_weeks["close"] - last_weeks["prev_week_close"])
+        / last_weeks["prev_week_close"] * 100.0
+    )
+    last_weeks["w_vol_ratio"] = last_weeks["volume"] / last_weeks["w_avg_vol_10w"]
+    last_weeks["avg_turnover_cr"] = last_weeks["avg_vol_10d"] * last_weeks["close"] / 1e7
+    last_weeks["tradingview_url"] = last_weeks["symbol"].map(
+        lambda sym: f"https://www.tradingview.com/chart/?symbol=NSE:{sym}"
+    )
+    matched = last_weeks[
+        (last_weeks["weeks_used"] >= WEEKLY_MIN_BARS)
+        & (last_weeks["w_ema_9"] > last_weeks["w_ema_21"])
+        & (last_weeks["avg_vol_10d"] * last_weeks["close"] > MIN_AVG_TURNOVER_INR)
+        & (last_weeks["w_avg_vol_10w"] > 0)
+        & (hit_9 | hit_21)
+    ]
+    columns = [
+        "symbol", "series", "open", "high", "low", "close", "week_pct_change",
+        "w_ema_9", "w_ema_21", "w_avg_vol_10w", "w_vol_ratio", "squat_pct",
+        "ema_hit", "weeks_used", "avg_turnover_cr", "volume", "week_last_date",
+        "tradingview_url",
+    ]
+    return latest_completed_week.strftime("%Y-%m-%d"), matched[columns].sort_values(
+        "week_pct_change", ascending=False, na_position="last"
+    ).reset_index(drop=True)
+
+
 def run_screener(
     history: pd.DataFrame,
-) -> tuple[str, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, bool]:
-    """Compute indicators across all stocks and return all three scan datasets."""
+) -> tuple[str, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, bool, str | None, pd.DataFrame]:
+    """Compute indicators across all stocks and return each scanner's dataset."""
     if history.empty:
         raise ValueError("Historical dataset is empty. Run with --backfill 400 first.")
 
@@ -414,7 +540,13 @@ def run_screener(
         ["has_earnings", "pct_change"], ascending=[False, False]
     ).reset_index(drop=True)
 
-    return latest_date, daily_matched, timeframe_universe, movers_1500, ep_candidates, bse_available
+    # Scan 5: completed-week 9/21 EMA reclaim
+    weekly_end_date, weekly_reclaim = _compute_weekly_ema_reclaim(df, str(latest_date))
+
+    return (
+        latest_date, daily_matched, timeframe_universe, movers_1500,
+        ep_candidates, bse_available, weekly_end_date, weekly_reclaim,
+    )
 
 
 def _clean_records(df: pd.DataFrame, float_cols: Iterable[str]) -> list[dict]:
@@ -425,7 +557,7 @@ def _clean_records(df: pd.DataFrame, float_cols: Iterable[str]) -> list[dict]:
     for col in float_cols:
         if col in out.columns:
             out[col] = out[col].round(2)
-    for col in ("volume", "avg_vol_10d", "days_used"):
+    for col in ("volume", "avg_vol_10d", "w_avg_vol_10w", "days_used", "weeks_used"):
         if col in out.columns:
             out[col] = out[col].round(0).astype("int64")
     return json.loads(out.to_json(orient="records"))
@@ -438,20 +570,25 @@ def write_outputs(
     movers_1500: pd.DataFrame,
     ep_candidates: pd.DataFrame,
     bse_earnings_available: bool,
+    weekly_end_date: str | None,
+    weekly_reclaim: pd.DataFrame,
+    market_regime: dict | None,
     out_dir: Path,
 ) -> None:
     """Write all screener datasets to JSON (for frontend) and CSV."""
     out_dir.mkdir(parents=True, exist_ok=True)
 
     float_cols = (
-        "close", "open", "prev_close", "gap_pct", "pct_change", "vol_ratio",
+        "close", "open", "high", "low", "prev_close", "gap_pct", "pct_change", "vol_ratio",
 
         "ema_9", "ema_20", "avg_turnover_cr", "ret_5d", "ret_1m", "ret_3m", "ret_6m",
         "low_260d", "move_high", "peak_growth_pct", "cur_growth_pct", "off_high_pct",
+        "week_pct_change", "w_ema_9", "w_ema_21", "w_vol_ratio", "squat_pct",
     )
     daily_records = _clean_records(daily_matched, float_cols)
     tf_records = _clean_records(timeframe_universe, float_cols)
     m1500_records = _clean_records(movers_1500, float_cols)
+    weekly_records = _clean_records(weekly_reclaim, float_cols)
 
     payload = {
         "trade_date": latest_date,
@@ -479,6 +616,10 @@ def write_outputs(
         "ep_candidates_count": len(ep_candidates),
         "ep_candidates": _clean_records(ep_candidates, float_cols),
         "bse_earnings_available": bse_earnings_available,
+        "weekly_ema_reclaim_week_ending": weekly_end_date,
+        "weekly_ema_reclaim_count": len(weekly_records),
+        "weekly_ema_reclaim": weekly_records,
+        "market_regime": market_regime,
     }
 
     json_path = out_dir / "screener_results.json"
@@ -602,6 +743,130 @@ def fetch_bse_earnings_symbols(latest_date_str: str, nse_history: pd.DataFrame |
         return {}, False
 
 
+def fetch_index_close(
+    session: requests.Session,
+    trade_date: date,
+    index_name: str = MARKET_REGIME_INDEX,
+) -> dict | None:
+    """Fetch a single day's closing value for the given NSE index."""
+    if trade_date.weekday() >= 5:
+        return None
+    url = INDEX_CLOSE_URL.format(dmy=trade_date.strftime("%d%m%Y"))
+    try:
+        resp = session.get(url, timeout=15)
+        if resp.status_code != 200:
+            return None
+        df = pd.read_csv(io.BytesIO(resp.content))
+        df.columns = [c.strip() for c in df.columns]
+        if "Index Name" not in df.columns or "Closing Index Value" not in df.columns:
+            return None
+        row = df[df["Index Name"].astype(str).str.strip().str.upper() == index_name.upper()]
+        if row.empty:
+            return None
+        r = row.iloc[0]
+        close_val = pd.to_numeric(r["Closing Index Value"], errors="coerce")
+        pct_col = next((c for c in df.columns if c.upper() in {"CHANGE(%)", "CHANGE %"}), None)
+        pct_val = pd.to_numeric(r[pct_col], errors="coerce") if pct_col else None
+        if pd.isna(close_val) or close_val <= 0:
+            return None
+        return {
+            "date": trade_date.strftime("%Y-%m-%d"),
+            "close": float(close_val),
+            "pct_change": float(pct_val) if pct_val is not None and pd.notna(pct_val) else None,
+        }
+    except Exception as exc:
+        log.warning("Index fetch failed for %s: %s", trade_date, exc)
+        return None
+
+
+def compute_market_regime(
+    session: requests.Session,
+    latest_date_str: str,
+    data_dir: Path,
+) -> dict | None:
+    """Update Nifty MidSmallcap 400 history and compute 10/20 EMA market regime."""
+    index_path = data_dir / "index_history.parquet"
+    if index_path.exists():
+        try:
+            idx_df = pd.read_parquet(index_path)
+        except Exception as exc:
+            log.warning("Could not read index history: %s", exc)
+            idx_df = pd.DataFrame(columns=["date", "close", "pct_change"])
+    else:
+        idx_df = pd.DataFrame(columns=["date", "close", "pct_change"])
+
+    latest_dt = datetime.strptime(latest_date_str, "%Y-%m-%d").date()
+    existing = set(idx_df["date"].astype(str)) if not idx_df.empty else set()
+
+    lookback_cal_days = 100 if len(existing) < 60 else 7
+    new_rows: list[dict] = []
+    for offset in range(lookback_cal_days, -1, -1):
+        d = latest_dt - timedelta(days=offset)
+        d_str = d.strftime("%Y-%m-%d")
+        if d_str in existing or d.weekday() >= 5:
+            continue
+        rec = fetch_index_close(session, d)
+        if rec:
+            new_rows.append(rec)
+            time.sleep(0.25)
+
+    if new_rows:
+        idx_df = pd.concat([idx_df, pd.DataFrame(new_rows)], ignore_index=True)
+        idx_df = (
+            idx_df.drop_duplicates(subset=["date"], keep="last")
+            .sort_values("date")
+            .tail(HISTORY_TRADING_DAYS_KEEP)
+            .reset_index(drop=True)
+        )
+        index_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            idx_df.to_parquet(index_path, index=False)
+        except Exception as exc:
+            log.warning("Could not save index history: %s", exc)
+
+    if len(idx_df) < 20:
+        return None
+
+    idx_df = idx_df.sort_values("date").reset_index(drop=True)
+    idx_df["ema_10"] = idx_df["close"].ewm(span=10, adjust=False).mean()
+    idx_df["ema_20"] = idx_df["close"].ewm(span=20, adjust=False).mean()
+
+    last = idx_df.iloc[-1]
+    close_val = float(last["close"])
+    ema_10 = float(last["ema_10"])
+    ema_20 = float(last["ema_20"])
+    above_10 = close_val > ema_10
+    above_20 = close_val > ema_20
+    good_to_buy = above_10 and above_20
+
+    if good_to_buy:
+        reason = "Closed above both 10 EMA and 20 EMA"
+    elif not above_10 and not above_20:
+        reason = "Closed below both 10 EMA and 20 EMA"
+    elif not above_10:
+        reason = "Closed below 10 EMA (still above 20 EMA)"
+    else:
+        reason = "Closed below 20 EMA (still above 10 EMA)"
+
+    pct_change = last.get("pct_change")
+    return {
+        "index_name": MARKET_REGIME_INDEX,
+        "date": str(last["date"]),
+        "close": round(close_val, 2),
+        "pct_change": round(float(pct_change), 2) if pd.notna(pct_change) else None,
+        "ema_10": round(ema_10, 2),
+        "ema_20": round(ema_20, 2),
+        "above_ema_10": bool(above_10),
+        "above_ema_20": bool(above_20),
+        "pct_vs_ema_10": round((close_val - ema_10) / ema_10 * 100.0, 2),
+        "pct_vs_ema_20": round((close_val - ema_20) / ema_20 * 100.0, 2),
+        "status": "GOOD_TO_BUY" if good_to_buy else "SIT_OUT",
+        "label": "Good time to buy" if good_to_buy else "Sit out",
+        "reason": reason,
+        "bars_used": int(len(idx_df)),
+    }
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="NSE Cash Market EOD Screener")
     parser.add_argument(
@@ -678,8 +943,23 @@ def main() -> None:
     else:
         log.info("No new trading day found; re-running screener on latest stored date.")
 
-    latest_date, daily_matched, timeframe_universe, movers_1500, ep_candidates, bse_available = run_screener(history)
-    write_outputs(latest_date, daily_matched, timeframe_universe, movers_1500, ep_candidates, bse_available, args.out_dir)
+    (
+        latest_date, daily_matched, timeframe_universe, movers_1500,
+        ep_candidates, bse_available, weekly_end_date, weekly_reclaim,
+    ) = run_screener(history)
+    market_regime = compute_market_regime(session, str(latest_date), args.data_dir)
+    write_outputs(
+        latest_date,
+        daily_matched,
+        timeframe_universe,
+        movers_1500,
+        ep_candidates,
+        bse_available,
+        weekly_end_date,
+        weekly_reclaim,
+        market_regime,
+        args.out_dir,
+    )
 
 
 if __name__ == "__main__":

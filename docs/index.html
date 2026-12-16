@@ -50,6 +50,28 @@
     h1 { font-size: 1.65rem; font-weight: 700; letter-spacing: -0.02em; }
     .subtitle { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
     .header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .regime-wrap { position: relative; display: inline-block; margin-top: 10px; }
+    .regime-badge {
+      display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px;
+      border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer;
+      border: 1px solid transparent; transition: filter 0.15s;
+    }
+    .regime-badge.good { background: rgba(16,185,129,0.14); color: #34d399; border-color: rgba(16,185,129,0.4); }
+    .regime-badge.sitout { background: rgba(239,68,68,0.14); color: #f87171; border-color: rgba(239,68,68,0.4); }
+    .regime-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    .regime-info { opacity: 0.8; font-size: 12px; }
+    .regime-tooltip {
+      display: none; position: absolute; top: calc(100% + 8px); left: 0; z-index: 50;
+      width: 310px; max-width: calc(100vw - 32px); padding: 12px 14px; border-radius: 10px;
+      font-size: 12.5px; line-height: 1.5; background: #111827; color: #e5e7eb;
+      border: 1px solid #374151; box-shadow: 0 12px 28px rgba(0,0,0,0.45);
+    }
+    .regime-wrap:hover .regime-tooltip,
+    .regime-wrap:focus-within .regime-tooltip { display: block; }
+    .regime-row { display: flex; justify-content: space-between; gap: 12px; margin: 4px 0; }
+    .regime-pass { color: #34d399; font-weight: 600; }
+    .regime-fail { color: #f87171; font-weight: 600; }
+    .regime-rule { margin-top: 8px; padding-top: 8px; border-top: 1px solid #374151; color: #9ca3af; font-size: 11.5px; }
 
     .tabs {
       display: flex;
@@ -223,6 +245,14 @@
       <div>
         <h1>NSE Cash EOD Screener</h1>
         <p class="subtitle">Updated daily after NSE publishes the official UDiFF Bhavcopy</p>
+        <div id="marketRegimeWrap" class="regime-wrap" style="display:none;">
+          <button type="button" id="regimeBadge" class="regime-badge" aria-describedby="regimeTooltip">
+            <span class="regime-dot"></span>
+            <span id="regimeText"></span>
+            <span class="regime-info">ⓘ</span>
+          </button>
+          <div id="regimeTooltip" class="regime-tooltip" role="tooltip"></div>
+        </div>
       </div>
       <div class="header-actions">
         <button class="btn btn-secondary" id="copyPlainBtn">Copy Symbols (CSV)</button>
@@ -238,6 +268,7 @@
       <button class="tab-btn" data-tab="timeframe">5D / 1M / 3M / 6M Top Gainers</button>
       <button class="tab-btn" data-tab="movers1500">Potential 1500% Movers</button>
       <button class="tab-btn" data-tab="ep">EP Scanner</button>
+      <button class="tab-btn" data-tab="weekly">Weekly 9/21 EMA</button>
     </div>
 
     <!-- Tab 1: Daily Breakout -->
@@ -344,6 +375,32 @@
       </div>
     </div>
 
+    <!-- Tab 5: Weekly 9/21 EMA -->
+    <div class="filter-panel hidden" id="weeklyPanel">
+      <div class="tf-controls">
+        <div class="badges">
+          <span class="badge" id="weeklyEndingBadge">Completed Week Ending: -</span>
+        </div>
+        <div class="tf-mode-row">
+          <span class="tf-mode-label">EMA Filter:</span>
+          <button class="pill-btn active" data-weekly-ema="all">All (9 or 21)</button>
+          <button class="pill-btn" data-weekly-ema="9">9 EMA</button>
+          <button class="pill-btn" data-weekly-ema="21">21 EMA</button>
+          <button class="pill-btn" data-weekly-ema="both">Both 9 &amp; 21</button>
+        </div>
+        <div class="tf-inputs-row">
+          <div class="field">
+            <label for="weeklyMinVolRatio">Min Weekly Vol Ratio (x)</label>
+            <input type="number" id="weeklyMinVolRatio" value="1" min="0" step="0.1" />
+          </div>
+          <div class="field">
+            <label for="weeklyMinTurnover">Min 10D Avg Turnover (₹ Cr)</label>
+            <input type="number" id="weeklyMinTurnover" value="2" min="2" step="1" />
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="stats">
       <div class="card">
         <div class="card-label">Trade Date</div>
@@ -377,6 +434,7 @@
     let timeframeUniverse = [];
     let movers1500Universe = [];
     let epUniverse = [];
+    let weeklyEmaUniverse = [];
 
     let activeTab = "daily";
     let activeTf = "5d";
@@ -384,6 +442,7 @@
     let sortAsc = false;
     let currentFiltered = [];
     let activeEp = "earnings";
+    let activeWeeklyEma = "all";
 
     const fmtNum = (n) => Number(n).toLocaleString("en-IN");
     const fmtDec = (n) => Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -440,10 +499,25 @@
       { key: "earnings", label: "Earnings" }
     ];
 
+    const WEEKLY_COLS = [
+      { key: "symbol", label: "Symbol" },
+      { key: "close", label: "Wk Close (₹)" },
+      { key: "week_pct_change", label: "Wk %" },
+      { key: "open", label: "Wk Open (₹)" },
+      { key: "low", label: "Wk Low (₹)" },
+      { key: "w_ema_9", label: "9 W-EMA" },
+      { key: "w_ema_21", label: "21 W-EMA" },
+      { key: "squat_pct", label: "Squat %" },
+      { key: "w_vol_ratio", label: "Wk Vol Ratio" },
+      { key: "ema_hit", label: "EMA Hit" },
+      { key: "avg_turnover_cr", label: "10D Avg Turnover (Cr)" }
+    ];
+
     function getCols() {
       if (activeTab === "daily") return DAILY_COLS;
       if (activeTab === "timeframe") return TF_COLS;
       if (activeTab === "ep") return EP_COLS;
+      if (activeTab === "weekly") return WEEKLY_COLS;
       return M1500_COLS;
     }
 
@@ -470,6 +544,37 @@
           render();
         });
       });
+    }
+
+    function renderMarketRegime(r) {
+      const wrap = document.getElementById("marketRegimeWrap");
+      if (!r || !wrap) return;
+      const badge = document.getElementById("regimeBadge");
+      const text = document.getElementById("regimeText");
+      const tip = document.getElementById("regimeTooltip");
+
+      const isGood = r.status === "GOOD_TO_BUY";
+      badge.className = `regime-badge ${isGood ? "good" : "sitout"}`;
+      text.textContent = `${r.index_name} · ${r.label}`;
+
+      const fmtPct = (v) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`);
+      tip.innerHTML = `
+        <div style="font-weight:700;margin-bottom:6px;">${r.index_name} (${r.date})</div>
+        <div class="regime-row"><span>Close</span><span>${r.close.toLocaleString("en-IN")} (${fmtPct(r.pct_change)})</span></div>
+        <div class="regime-row">
+          <span>10 EMA (${r.ema_10.toLocaleString("en-IN")})</span>
+          <span class="${r.above_ema_10 ? "regime-pass" : "regime-fail"}">${r.above_ema_10 ? "✓ Above" : "✕ Below"} (${fmtPct(r.pct_vs_ema_10)})</span>
+        </div>
+        <div class="regime-row">
+          <span>20 EMA (${r.ema_20.toLocaleString("en-IN")})</span>
+          <span class="${r.above_ema_20 ? "regime-pass" : "regime-fail"}">${r.above_ema_20 ? "✓ Above" : "✕ Below"} (${fmtPct(r.pct_vs_ema_20)})</span>
+        </div>
+        <div class="regime-rule">
+          <strong>Why:</strong> ${r.reason}<br/>
+          <strong>Rule:</strong> Good time to buy when Close &gt; 10 EMA &amp; Close &gt; 20 EMA; otherwise Sit out.
+        </div>
+      `;
+      wrap.style.display = "inline-block";
     }
 
     function render() {
@@ -513,6 +618,19 @@
           if (!Number.isNaN(minGap) && s.gap_pct < minGap) return false;
           if (!Number.isNaN(minGain) && s.pct_change < minGain) return false;
           if (!Number.isNaN(minVolRatio) && s.vol_ratio < minVolRatio) return false;
+          return true;
+        });
+      } else if (activeTab === "weekly") {
+        const minVolRatio = parseFloat(document.getElementById("weeklyMinVolRatio").value);
+        const minTurn = parseFloat(document.getElementById("weeklyMinTurnover").value) || 2;
+
+        list = weeklyEmaUniverse.filter((s) => {
+          if (q && !s.symbol.toUpperCase().includes(q)) return false;
+          if ((s.avg_turnover_cr ?? 0) < minTurn) return false;
+          if (!Number.isNaN(minVolRatio) && s.w_vol_ratio < minVolRatio) return false;
+          if (activeWeeklyEma === "9" && s.ema_hit !== "9 EMA" && s.ema_hit !== "9 & 21 EMA") return false;
+          if (activeWeeklyEma === "21" && s.ema_hit !== "21 EMA" && s.ema_hit !== "9 & 21 EMA") return false;
+          if (activeWeeklyEma === "both" && s.ema_hit !== "9 & 21 EMA") return false;
           return true;
         });
       } else {
@@ -592,6 +710,22 @@
             <td>${earnings}</td>
           </tr>`;
         }).join("");
+      } else if (activeTab === "weekly") {
+        tbody.innerHTML = currentFiltered.map((s) => `
+          <tr>
+            <td><a class="sym-link" href="${s.tradingview_url}" target="_blank" rel="noopener">${s.symbol}</a></td>
+            <td>₹${fmtDec(s.close)}</td>
+            <td>${fmtPctPill(s.week_pct_change)}</td>
+            <td>₹${fmtDec(s.open)}</td>
+            <td>₹${fmtDec(s.low)}</td>
+            <td>₹${fmtDec(s.w_ema_9)}</td>
+            <td>₹${fmtDec(s.w_ema_21)}</td>
+            <td>${fmtDec(s.squat_pct)}%</td>
+            <td><span class="pill-blue">${fmtDec(s.w_vol_ratio)}x</span></td>
+            <td><span class="pill-green">${s.ema_hit}</span></td>
+            <td>₹${fmtDec(s.avg_turnover_cr)} Cr</td>
+          </tr>
+        `).join("");
       } else {
         tbody.innerHTML = currentFiltered.map((s) => `
           <tr>
@@ -648,7 +782,8 @@
         document.getElementById("timeframePanel").classList.toggle("hidden", activeTab !== "timeframe");
         document.getElementById("movers1500Panel").classList.toggle("hidden", activeTab !== "movers1500");
         document.getElementById("epPanel").classList.toggle("hidden", activeTab !== "ep");
-        sortKey = activeTab === "timeframe" ? (activeTf === "all" ? "ret_5d" : `ret_${activeTf}`) : "pct_change";
+        document.getElementById("weeklyPanel").classList.toggle("hidden", activeTab !== "weekly");
+        sortKey = activeTab === "timeframe" ? (activeTf === "all" ? "ret_5d" : `ret_${activeTf}`) : activeTab === "weekly" ? "week_pct_change" : "pct_change";
         sortAsc = false;
         render();
       });
@@ -700,10 +835,21 @@
       });
     });
 
+    document.querySelectorAll(".pill-btn[data-weekly-ema]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeWeeklyEma = btn.dataset.weeklyEma;
+        document.querySelectorAll(".pill-btn[data-weekly-ema]").forEach((b) => b.classList.toggle("active", b === btn));
+        sortKey = "week_pct_change";
+        sortAsc = false;
+        render();
+      });
+    });
+
     [
       "searchInput", "min5d", "min1m", "min3m", "min6m", "minTurnover",
       "m1500DayMove", "m1500MinGrowth", "m1500MaxOffHigh", "m1500MinTurnover",
-      "epMinGap", "epMinGain", "epMinVolRatio", "epMinTurnover"
+      "epMinGap", "epMinGain", "epMinVolRatio", "epMinTurnover",
+      "weeklyMinVolRatio", "weeklyMinTurnover"
     ].forEach((id) => {
       document.getElementById(id).addEventListener("input", render);
     });
@@ -736,7 +882,9 @@
           ? `nse_gainers_${activeTf}.csv`
           : activeTab === "ep"
             ? "nse_ep_scanner.csv"
-            : "nse_potential_1500_movers.csv";
+            : activeTab === "weekly"
+              ? "nse_weekly_ema_reclaim.csv"
+              : "nse_potential_1500_movers.csv";
       a.click();
       URL.revokeObjectURL(url);
     });
@@ -750,6 +898,10 @@
         timeframeUniverse = data.timeframe_universe || [];
         movers1500Universe = data.movers_1500_universe || [];
         epUniverse = data.ep_candidates || [];
+        weeklyEmaUniverse = data.weekly_ema_reclaim || [];
+        document.getElementById("weeklyEndingBadge").textContent =
+          `Completed Week Ending: ${data.weekly_ema_reclaim_week_ending || "-"}`;
+        renderMarketRegime(data.market_regime);
         syncTfInputs();
         render();
       })
