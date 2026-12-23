@@ -9,8 +9,7 @@ and writes `docs/live_results.json`.
 
 Per-EMA reclaim condition (for N in 5, 9, 21):
   - Prior closing EMA_N computed from trading days strictly before the live date
-  - Live EMA_N = ltp * k + ema_prev * (1 - k), where k = 2 / (N + 1)
-  - open > ema_prev AND low <= ema_live AND ltp > ema_live
+  - open > ema_prev AND low <= ema_prev AND ltp > ema_prev
   - avg_vol_10d * ltp > INR 2 Crore
   - At least 21 prior daily bars
 
@@ -272,24 +271,22 @@ def scan_live_ema(
                 else ((ltp - prev_close) / prev_close * 100.0 if prev_close > 0 else 0.0)
             )
 
-            ema_lives: dict[int, float] = {}
+            ema_prevs: dict[int, float] = {}
             hits: list[str] = []
             for span in EMA_SPANS:
                 ema_prev = p[f"ema_{span}_prev"]
                 if pd.isna(ema_prev) or ema_prev <= 0:
                     continue
                 ema_prev_f = float(ema_prev)
-                k = 2.0 / (span + 1.0)
-                ema_live = ltp * k + ema_prev_f * (1.0 - k)
-                ema_lives[span] = ema_live
-                if open_p > ema_prev_f and low_p <= ema_live and ltp > ema_live:
+                ema_prevs[span] = ema_prev_f
+                if open_p > ema_prev_f and low_p <= ema_prev_f and ltp > ema_prev_f:
                     hits.append(str(span))
 
             if not hits:
                 continue
 
             primary_span = int(hits[-1])  # Slowest reclaimed EMA (21 > 9 > 5)
-            primary_ema = ema_lives[primary_span]
+            primary_ema = ema_prevs[primary_span]
             squat_pct = (primary_ema - low_p) / primary_ema * 100.0
             vol_ratio = volume / float(avg_vol_10d)
             adr_20 = round(float(p["adr_20"]), 2) if pd.notna(p["adr_20"]) else None
@@ -325,10 +322,10 @@ def scan_live_ema(
                 "high": round(high_p, 2),
                 "low": round(low_p, 2),
                 "prev_close": round(prev_close, 2),
-                "live_ema": round(primary_ema, 2),
-                "ema_5_live": round(ema_lives[5], 2) if 5 in ema_lives else None,
-                "ema_9_live": round(ema_lives[9], 2) if 9 in ema_lives else None,
-                "ema_21_live": round(ema_lives[21], 2) if 21 in ema_lives else None,
+                "prev_ema": round(primary_ema, 2),
+                "ema_5_prev": round(ema_prevs[5], 2) if 5 in ema_prevs else None,
+                "ema_9_prev": round(ema_prevs[9], 2) if 9 in ema_prevs else None,
+                "ema_21_prev": round(ema_prevs[21], 2) if 21 in ema_prevs else None,
                 "squat_pct": round(squat_pct, 2),
                 "volume": int(round(volume)),
                 "avg_vol_10d": int(round(float(avg_vol_10d))),

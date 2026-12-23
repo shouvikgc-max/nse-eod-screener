@@ -867,7 +867,7 @@
       { key: "pct_change", label: "Change %" },
       { key: "open", label: "Open (₹)" },
       { key: "low", label: "Day Low (₹)" },
-      { key: "live_ema", label: "Live EMA" },
+      { key: "prev_ema", label: "Prev EMA" },
       { key: "squat_pct", label: "Squat %" },
       { key: "vol_ratio", label: "Vol Ratio" },
       { key: "ema_hit", label: "EMA Hit" },
@@ -1206,7 +1206,7 @@
             <td>${fmtPctPill(s.pct_change)}</td>
             <td>₹${fmtDec(s.open)}</td>
             <td>₹${fmtDec(s.low)}</td>
-            <td>₹${fmtDec(s.live_ema)}</td>
+            <td>₹${fmtDec(s.prev_ema ?? s.live_ema)}</td>
             <td>${fmtDec(s.squat_pct)}%</td>
             <td><span class="pill-blue">${fmtDec(s.vol_ratio)}x</span></td>
             <td><span class="pill-green">${escHtml(s.ema_hit || "-")}</span></td>
