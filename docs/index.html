@@ -147,6 +147,16 @@
       color: var(--text);
       border-bottom-color: var(--accent);
     }
+    .live-dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--green);
+      margin-right: 6px;
+      vertical-align: middle;
+      box-shadow: 0 0 6px var(--green);
+    }
 
     /* Compact filter panel */
     .filter-panel {
@@ -451,6 +461,7 @@
       <button class="tab-btn" data-tab="ep">EP Scanner</button>
       <button class="tab-btn" data-tab="weekly">Weekly 9/21 EMA</button>
       <button class="tab-btn" data-tab="anticipation">Anticipation Watchlist</button>
+      <button class="tab-btn" data-tab="live"><span class="live-dot"></span>Live 5/9/21 EMA</button>
     </div>
 
     <!-- Tab 1: Daily Breakout -->
@@ -630,6 +641,36 @@
       </div>
     </div>
 
+    <!-- Tab 7: Live 5/9/21 EMA Reclaim -->
+    <div class="filter-panel hidden" id="livePanel">
+      <div class="tf-controls">
+        <div class="badges" style="align-items:center;justify-content:space-between;">
+          <div class="badges">
+            <span class="badge" id="liveAsOfBadge">Live Data As Of: Loading...</span>
+            <span class="badge" id="liveScannedBadge">Universe: -</span>
+          </div>
+          <button type="button" class="btn btn-secondary" id="liveRefreshBtn">Refresh</button>
+        </div>
+        <div class="tf-mode-row">
+          <span class="tf-mode-label">EMA Filter:</span>
+          <button class="pill-btn active" data-live-ema="all">All (5 / 9 / 21)</button>
+          <button class="pill-btn" data-live-ema="5">5 EMA</button>
+          <button class="pill-btn" data-live-ema="9">9 EMA</button>
+          <button class="pill-btn" data-live-ema="21">21 EMA</button>
+        </div>
+        <div class="tf-inputs-row">
+          <div class="field">
+            <label for="liveMinVolRatio">Min Vol Ratio (x)</label>
+            <input type="number" id="liveMinVolRatio" value="0" min="0" step="0.1" />
+          </div>
+          <div class="field">
+            <label for="liveMinTurnover">Min 10D Avg Turnover (₹ Cr)</label>
+            <input type="number" id="liveMinTurnover" value="2" min="2" step="1" />
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="stats">
       <div class="card">
         <div class="card-label">Trade Date</div>
@@ -679,6 +720,9 @@
     let epUniverse = [];
     let weeklyEmaUniverse = [];
     let anticipationUniverse = [];
+    let liveEmaStocks = [];
+    let liveMeta = null;
+    let livePollTimer = null;
 
     let activeTab = "daily";
     let activeTf = "5d";
@@ -688,6 +732,7 @@
     let activeEp = "earnings";
     let activeWeeklyEma = "all";
     let activeAnticipation = "quiet";
+    let activeLiveEma = "all";
 
     const fmtNum = (n) => Number(n).toLocaleString("en-IN");
     const fmtDec = (n) => Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -796,12 +841,28 @@
       { key: "avg_turnover_cr", label: "10D Avg Turnover (Cr)" }
     ];
 
+    const LIVE_COLS = [
+      { key: "symbol", label: "Symbol" },
+      { key: "sector", label: "Sector" },
+      { key: "ltp", label: "LTP (₹)" },
+      { key: "pct_change", label: "Change %" },
+      { key: "open", label: "Open (₹)" },
+      { key: "low", label: "Day Low (₹)" },
+      { key: "live_ema", label: "Live EMA" },
+      { key: "squat_pct", label: "Squat %" },
+      { key: "vol_ratio", label: "Vol Ratio" },
+      { key: "ema_hit", label: "EMA Hit" },
+      { key: "adr_20", label: "ADR 20 %" },
+      { key: "avg_turnover_cr", label: "10D Avg Turnover (Cr)" }
+    ];
+
     function getCols() {
       if (activeTab === "daily") return DAILY_COLS;
       if (activeTab === "timeframe") return TF_COLS;
       if (activeTab === "ep") return EP_COLS;
       if (activeTab === "weekly") return WEEKLY_COLS;
       if (activeTab === "anticipation") return ANTICIPATION_COLS;
+      if (activeTab === "live") return LIVE_COLS;
       return M1500_COLS;
     }
 
@@ -948,6 +1009,20 @@
           if (!Number.isNaN(minAvgVol) && s.avg_vol_10d < minAvgVol) return false;
           return true;
         });
+      } else if (activeTab === "live") {
+        const minVolRatio = parseFloat(document.getElementById("liveMinVolRatio").value);
+        const minTurn = parseFloat(document.getElementById("liveMinTurnover").value) || 2;
+
+        list = liveEmaStocks.filter((s) => {
+          if (q && !s.symbol.toUpperCase().includes(q)) return false;
+          if ((s.avg_turnover_cr ?? 0) < minTurn) return false;
+          if (!Number.isNaN(minVolRatio) && (s.vol_ratio ?? 0) < minVolRatio) return false;
+          if (activeLiveEma !== "all") {
+            const hits = Array.isArray(s.ema_hits) ? s.ema_hits.map(String) : [];
+            if (!hits.includes(activeLiveEma) && !String(s.ema_hit || "").includes(`${activeLiveEma}`)) return false;
+          }
+          return true;
+        });
       } else {
         const minDay = parseFloat(document.getElementById("m1500DayMove").value);
         const minGrowth = parseFloat(document.getElementById("m1500MinGrowth").value);
@@ -992,7 +1067,9 @@
           ? "Try lowering Min Today's Move % or clicking Full 100%+ Universe."
           : activeTab === "anticipation"
             ? "Try clicking All Setup Stocks or adjusting the quiet-day / ratio filters."
-            : "Try adjusting your search or filter thresholds.";
+            : activeTab === "live"
+              ? "No live 5/9/21 EMA reclaims match right now. Click Refresh or wait for the next update."
+              : "Try adjusting your search or filter thresholds.";
         tbody.innerHTML = `<tr><td colspan="${cols.length}" class="empty">No stocks match your current filters. ${hint}</td></tr>`;
         return;
       }
@@ -1083,6 +1160,23 @@
             <td>₹${fmtDec(s.avg_turnover_cr)} Cr</td>
           </tr>
         `).join("");
+      } else if (activeTab === "live") {
+        tbody.innerHTML = currentFiltered.map((s) => `
+          <tr>
+            <td><a class="sym-link" href="${s.tradingview_url}" target="_blank" rel="noopener">${s.symbol}</a></td>
+            <td>${fmtSector(s)}</td>
+            <td>₹${fmtDec(s.ltp)}</td>
+            <td>${fmtPctPill(s.pct_change)}</td>
+            <td>₹${fmtDec(s.open)}</td>
+            <td>₹${fmtDec(s.low)}</td>
+            <td>₹${fmtDec(s.live_ema)}</td>
+            <td>${fmtDec(s.squat_pct)}%</td>
+            <td><span class="pill-blue">${fmtDec(s.vol_ratio)}x</span></td>
+            <td><span class="pill-green">${escHtml(s.ema_hit || "-")}</span></td>
+            <td>${fmtAdr(s.adr_20)}</td>
+            <td>₹${fmtDec(s.avg_turnover_cr)} Cr</td>
+          </tr>
+        `).join("");
       } else {
         tbody.innerHTML = currentFiltered.map((s) => `
           <tr>
@@ -1143,6 +1237,7 @@
         document.getElementById("epPanel").classList.toggle("hidden", activeTab !== "ep");
         document.getElementById("weeklyPanel").classList.toggle("hidden", activeTab !== "weekly");
         document.getElementById("anticipationPanel").classList.toggle("hidden", activeTab !== "anticipation");
+        document.getElementById("livePanel").classList.toggle("hidden", activeTab !== "live");
         sortKey = activeTab === "timeframe"
           ? (activeTf === "all" ? "ret_5d" : `ret_${activeTf}`)
           : activeTab === "weekly"
@@ -1151,6 +1246,7 @@
               ? "ti65"
               : "pct_change";
         sortAsc = false;
+        syncLivePolling();
         render();
       });
     });
@@ -1230,12 +1326,69 @@
       });
     });
 
+    document.querySelectorAll(".pill-btn[data-live-ema]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeLiveEma = btn.dataset.liveEma;
+        document.querySelectorAll(".pill-btn[data-live-ema]").forEach((b) => b.classList.toggle("active", b === btn));
+        sortKey = "pct_change";
+        sortAsc = false;
+        render();
+      });
+    });
+
+    function fetchLiveResults(manual = false) {
+      const btn = document.getElementById("liveRefreshBtn");
+      if (manual && btn) {
+        btn.disabled = true;
+        btn.textContent = "Refreshing...";
+      }
+      return fetch("./live_results.json?t=" + Date.now())
+        .then((r) => {
+          if (!r.ok) throw new Error("live_results.json unavailable");
+          return r.json();
+        })
+        .then((data) => {
+          liveMeta = data;
+          liveEmaStocks = data.stocks || [];
+          document.getElementById("liveAsOfBadge").textContent =
+            `Live Data As Of: ${data.data_as_of || data.updated_at_ist || "-"}`;
+          document.getElementById("liveScannedBadge").textContent =
+            `Scanned: ${data.universe_scanned ?? "-"} EQ · Prior: ${data.prior_trade_date || "-"}`;
+          if (activeTab === "live") render();
+        })
+        .catch(() => {
+          document.getElementById("liveAsOfBadge").textContent =
+            "Live Data As Of: Not generated yet";
+          if (activeTab === "live") render();
+        })
+        .finally(() => {
+          if (manual && btn) {
+            btn.disabled = false;
+            btn.textContent = "Refresh";
+          }
+        });
+    }
+
+    function syncLivePolling() {
+      if (livePollTimer) {
+        clearInterval(livePollTimer);
+        livePollTimer = null;
+      }
+      if (activeTab === "live") {
+        fetchLiveResults(false);
+        livePollTimer = setInterval(() => fetchLiveResults(false), 60000);
+      }
+    }
+
+    document.getElementById("liveRefreshBtn").addEventListener("click", () => fetchLiveResults(true));
+
     [
       "searchInput", "minAdr", "min5d", "min1m", "min3m", "min6m", "minTurnover",
       "m1500DayMove", "m1500MinGrowth", "m1500MaxOffHigh", "m1500MinTurnover",
       "epMinGap", "epMinGain", "epMinVolRatio", "epMinTurnover",
       "weeklyMinVolRatio", "weeklyMinTurnover",
-      "antMinDay", "antMaxDay", "antMinTi65", "antMinDt", "antMinMdt", "antMinAvgVol", "antMinTurnover"
+      "antMinDay", "antMaxDay", "antMinTi65", "antMinDt", "antMinMdt", "antMinAvgVol", "antMinTurnover",
+      "liveMinVolRatio", "liveMinTurnover"
     ].forEach((id) => {
       document.getElementById(id).addEventListener("input", render);
     });
@@ -1275,7 +1428,9 @@
               ? "nse_weekly_ema_reclaim.csv"
               : activeTab === "anticipation"
                 ? "nse_anticipation_watchlist.csv"
-                : "nse_potential_1500_movers.csv";
+                : activeTab === "live"
+                  ? "nse_live_ema_reclaim.csv"
+                  : "nse_potential_1500_movers.csv";
       a.click();
       URL.revokeObjectURL(url);
     });
@@ -1302,6 +1457,7 @@
           '<tr><td colspan="9" class="empty">Could not load screener_results.json yet. Run the GitHub Actions workflow once with <strong>backfill_days = 400</strong>.</td></tr>';
       });
 
+    fetchLiveResults(false);
     document.getElementById("copyrightYear").textContent = new Date().getFullYear();
   </script>
 </body>
