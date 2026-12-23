@@ -33,6 +33,14 @@ historical dataset (up to 300 trading days), and outputs scanner datasets to JSO
      - Completed weekly bars reclaiming the weekly 9 EMA or 21 EMA
      - Requires 21 weekly bars and 10D average turnover above INR 2 Crore
 
+  6. Anticipation Watchlist (`anticipation_universe`):
+     - TI65: Average Close 7 / Average Close 65 > 1.05
+     - Double Trouble: Close / 252-Day Low >= 1.8
+     - MDT: Close / Average Close 126 > 1.19
+     - Minimum 10D average volume > 1,00,000 shares (1 lakh)
+     - Quiet-today flag (`is_quiet`): daily change between -2% and +2%
+       (filtered by default in the UI)
+
 Usage:
   # First-time setup: backfill last 400 calendar days (~265-275 NSE trading days)
   python nse_screener.py --backfill 400
@@ -108,6 +116,18 @@ LOOKBACK_1500_DAYS = 260
 MIN_MOVE_1500_PCT = 100.0
 MAX_OFF_HIGH_1500_PCT = 25.0
 HISTORY_TRADING_DAYS_KEEP = 300      # Keeps >= 260 trading days + buffer
+
+# Anticipation Watchlist (Route B - Bonde's anticipation scan)
+ANTICIPATION_FAST_CLOSE_WINDOW = 7
+ANTICIPATION_MID_CLOSE_WINDOW = 65
+ANTICIPATION_LONG_CLOSE_WINDOW = 126
+ANTICIPATION_LOW_WINDOW = 252
+ANTICIPATION_MIN_TI65 = 1.05
+ANTICIPATION_MIN_DOUBLE_TROUBLE = 1.8
+ANTICIPATION_MIN_MDT = 1.19
+ANTICIPATION_QUIET_MIN_PCT = -2.0
+ANTICIPATION_QUIET_MAX_PCT = 2.0
+ANTICIPATION_MIN_AVG_VOL = 100_000   # 1 lakh shares
 
 
 def create_nse_session() -> requests.Session:
@@ -425,7 +445,17 @@ def _compute_weekly_ema_reclaim(
 
 def run_screener(
     history: pd.DataFrame,
-) -> tuple[str, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, bool, str | None, pd.DataFrame]:
+) -> tuple[
+    str,
+    pd.DataFrame,
+    pd.DataFrame,
+    pd.DataFrame,
+    pd.DataFrame,
+    bool,
+    str | None,
+    pd.DataFrame,
+    pd.DataFrame,
+]:
     """Compute indicators across all stocks and return each scanner's dataset."""
     if history.empty:
         raise ValueError("Historical dataset is empty. Run with --backfill 400 first.")
@@ -438,6 +468,27 @@ def run_screener(
     )
     df["ema_9"] = grouped["close"].transform(lambda s: s.ewm(span=EMA_FAST, adjust=False).mean())
     df["ema_20"] = grouped["close"].transform(lambda s: s.ewm(span=EMA_SLOW, adjust=False).mean())
+
+    df["avg_close_7"] = grouped["close"].transform(
+        lambda s: s.rolling(
+            ANTICIPATION_FAST_CLOSE_WINDOW, min_periods=ANTICIPATION_FAST_CLOSE_WINDOW
+        ).mean()
+    )
+    df["avg_close_65"] = grouped["close"].transform(
+        lambda s: s.rolling(
+            ANTICIPATION_MID_CLOSE_WINDOW, min_periods=ANTICIPATION_MID_CLOSE_WINDOW
+        ).mean()
+    )
+    df["avg_close_126"] = grouped["close"].transform(
+        lambda s: s.rolling(
+            ANTICIPATION_LONG_CLOSE_WINDOW, min_periods=ANTICIPATION_LONG_CLOSE_WINDOW
+        ).mean()
+    )
+    df["low_252d"] = grouped["low"].transform(
+        lambda s: s.rolling(
+            ANTICIPATION_LOW_WINDOW, min_periods=ANTICIPATION_LOW_WINDOW
+        ).min()
+    )
 
     df["ret_5d"] = grouped["close"].transform(
         lambda s: (s - s.shift(TRADING_DAYS_5D)) / s.shift(TRADING_DAYS_5D) * 100.0
@@ -543,13 +594,50 @@ def run_screener(
     # Scan 5: completed-week 9/21 EMA reclaim
     weekly_end_date, weekly_reclaim = _compute_weekly_ema_reclaim(df, str(latest_date))
 
+    # Scan 6: Anticipation Watchlist (Route B - TI65 + Double Trouble + MDT)
+    today_df["ti65"] = today_df["avg_close_7"] / today_df["avg_close_65"].where(
+        today_df["avg_close_65"] > 0
+    )
+    today_df["double_trouble"] = today_df["close"] / today_df["low_252d"].where(
+        today_df["low_252d"] > 0
+    )
+    today_df["mdt"] = today_df["close"] / today_df["avg_close_126"].where(
+        today_df["avg_close_126"] > 0
+    )
+    today_df["is_quiet"] = today_df["pct_change"].between(
+        ANTICIPATION_QUIET_MIN_PCT, ANTICIPATION_QUIET_MAX_PCT
+    )
+
+    anticipation_mask = (
+        (today_df["bars"] >= ANTICIPATION_LOW_WINDOW)
+        & (today_df["ti65"] > ANTICIPATION_MIN_TI65)
+        & (today_df["double_trouble"] >= ANTICIPATION_MIN_DOUBLE_TROUBLE)
+        & (today_df["mdt"] > ANTICIPATION_MIN_MDT)
+        & (today_df["avg_vol_10d"] > ANTICIPATION_MIN_AVG_VOL)
+    )
+    anticipation_cols = [
+        "symbol", "series", "close", "pct_change", "ti65", "double_trouble", "mdt",
+        "avg_close_7", "avg_close_65", "avg_close_126", "low_252d", "is_quiet",
+        "volume", "avg_vol_10d", "vol_ratio", "avg_turnover_cr", "tradingview_url",
+    ]
+    anticipation_universe = (
+        today_df[anticipation_mask][anticipation_cols]
+        .sort_values(["is_quiet", "ti65"], ascending=[False, False])
+        .reset_index(drop=True)
+    )
+
     return (
         latest_date, daily_matched, timeframe_universe, movers_1500,
         ep_candidates, bse_available, weekly_end_date, weekly_reclaim,
+        anticipation_universe,
     )
 
 
-def _clean_records(df: pd.DataFrame, float_cols: Iterable[str]) -> list[dict]:
+def _clean_records(
+    df: pd.DataFrame,
+    float_cols: Iterable[str],
+    ratio_cols: Iterable[str] = (),
+) -> list[dict]:
     """Round numeric columns and convert NaN to JSON-safe None."""
     if df.empty:
         return []
@@ -557,6 +645,9 @@ def _clean_records(df: pd.DataFrame, float_cols: Iterable[str]) -> list[dict]:
     for col in float_cols:
         if col in out.columns:
             out[col] = out[col].round(2)
+    for col in ratio_cols:
+        if col in out.columns:
+            out[col] = out[col].round(3)
     for col in ("volume", "avg_vol_10d", "w_avg_vol_10w", "days_used", "weeks_used"):
         if col in out.columns:
             out[col] = out[col].round(0).astype("int64")
@@ -572,6 +663,7 @@ def write_outputs(
     bse_earnings_available: bool,
     weekly_end_date: str | None,
     weekly_reclaim: pd.DataFrame,
+    anticipation_universe: pd.DataFrame,
     market_regime: dict | None,
     out_dir: Path,
 ) -> None:
@@ -584,11 +676,19 @@ def write_outputs(
         "ema_9", "ema_20", "avg_turnover_cr", "ret_5d", "ret_1m", "ret_3m", "ret_6m",
         "low_260d", "move_high", "peak_growth_pct", "cur_growth_pct", "off_high_pct",
         "week_pct_change", "w_ema_9", "w_ema_21", "w_vol_ratio", "squat_pct",
+        "avg_close_7", "avg_close_65", "avg_close_126", "low_252d",
     )
+    ratio_cols = ("ti65", "double_trouble", "mdt")
     daily_records = _clean_records(daily_matched, float_cols)
     tf_records = _clean_records(timeframe_universe, float_cols)
     m1500_records = _clean_records(movers_1500, float_cols)
     weekly_records = _clean_records(weekly_reclaim, float_cols)
+    anticipation_records = _clean_records(anticipation_universe, float_cols, ratio_cols)
+    anticipation_quiet_count = (
+        int(anticipation_universe["is_quiet"].sum())
+        if not anticipation_universe.empty and "is_quiet" in anticipation_universe.columns
+        else 0
+    )
 
     payload = {
         "trade_date": latest_date,
@@ -606,6 +706,12 @@ def write_outputs(
             "lookback_1500_days": LOOKBACK_1500_DAYS,
             "min_move_1500_pct": MIN_MOVE_1500_PCT,
             "max_off_high_1500_pct": MAX_OFF_HIGH_1500_PCT,
+            "anticipation_min_ti65": ANTICIPATION_MIN_TI65,
+            "anticipation_min_double_trouble": ANTICIPATION_MIN_DOUBLE_TROUBLE,
+            "anticipation_min_mdt": ANTICIPATION_MIN_MDT,
+            "anticipation_quiet_min_pct": ANTICIPATION_QUIET_MIN_PCT,
+            "anticipation_quiet_max_pct": ANTICIPATION_QUIET_MAX_PCT,
+            "anticipation_min_avg_vol": ANTICIPATION_MIN_AVG_VOL,
         },
         "count": len(daily_records),
         "stocks": daily_records,
@@ -619,6 +725,9 @@ def write_outputs(
         "weekly_ema_reclaim_week_ending": weekly_end_date,
         "weekly_ema_reclaim_count": len(weekly_records),
         "weekly_ema_reclaim": weekly_records,
+        "anticipation_count": len(anticipation_records),
+        "anticipation_quiet_count": anticipation_quiet_count,
+        "anticipation_universe": anticipation_records,
         "market_regime": market_regime,
     }
 
@@ -628,10 +737,12 @@ def write_outputs(
     json_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     daily_matched.round(2).to_csv(csv_path, index=False)
     log.info(
-        "Wrote %d daily breakouts, %d liquid stocks, %d potential 1500%% movers for %s -> %s",
+        "Wrote %d daily breakouts, %d liquid stocks, %d potential 1500%% movers, %d anticipation (%d quiet) for %s -> %s",
         len(daily_records),
         len(tf_records),
         len(m1500_records),
+        len(anticipation_records),
+        anticipation_quiet_count,
         latest_date,
         json_path,
     )
@@ -835,18 +946,30 @@ def compute_market_regime(
     close_val = float(last["close"])
     ema_10 = float(last["ema_10"])
     ema_20 = float(last["ema_20"])
+    ema_10_above_20 = ema_10 > ema_20
     above_10 = close_val > ema_10
     above_20 = close_val > ema_20
-    good_to_buy = above_10 and above_20
 
-    if good_to_buy:
-        reason = "Closed above both 10 EMA and 20 EMA"
-    elif not above_10 and not above_20:
-        reason = "Closed below both 10 EMA and 20 EMA"
-    elif not above_10:
-        reason = "Closed below 10 EMA (still above 20 EMA)"
+    if above_10 and ema_10_above_20 and above_20:
+        status = "BEST_PERIOD"
+        label = "Best Period"
+        reason = "Closed above 10 EMA, and 10 EMA is above 20 EMA"
+    elif above_20:
+        status = "BETTER"
+        label = "Better"
+        reason = "Closed above 20 EMA, showing a comparatively stronger period"
+    elif above_10:
+        status = "MODERATE_BUY"
+        label = "Moderate Buy"
+        reason = "Closed above 10 EMA, but not yet above 20 EMA"
+    elif not ema_10_above_20 and not above_10:
+        status = "DANGER_PERIOD"
+        label = "Danger Period"
+        reason = "10 EMA is below 20 EMA and the index closed below 10 EMA"
     else:
-        reason = "Closed below 20 EMA (still above 10 EMA)"
+        status = "SIT_OUT"
+        label = "Sit Out"
+        reason = "Index close and EMA alignment do not meet the buy-period criteria"
 
     pct_change = last.get("pct_change")
     return {
@@ -858,10 +981,11 @@ def compute_market_regime(
         "ema_20": round(ema_20, 2),
         "above_ema_10": bool(above_10),
         "above_ema_20": bool(above_20),
+        "ema_10_above_20": bool(ema_10_above_20),
         "pct_vs_ema_10": round((close_val - ema_10) / ema_10 * 100.0, 2),
         "pct_vs_ema_20": round((close_val - ema_20) / ema_20 * 100.0, 2),
-        "status": "GOOD_TO_BUY" if good_to_buy else "SIT_OUT",
-        "label": "Good time to buy" if good_to_buy else "Sit out",
+        "status": status,
+        "label": label,
         "reason": reason,
         "bars_used": int(len(idx_df)),
     }
@@ -946,6 +1070,7 @@ def main() -> None:
     (
         latest_date, daily_matched, timeframe_universe, movers_1500,
         ep_candidates, bse_available, weekly_end_date, weekly_reclaim,
+        anticipation_universe,
     ) = run_screener(history)
     market_regime = compute_market_regime(session, str(latest_date), args.data_dir)
     write_outputs(
@@ -957,6 +1082,7 @@ def main() -> None:
         bse_available,
         weekly_end_date,
         weekly_reclaim,
+        anticipation_universe,
         market_regime,
         args.out_dir,
     )
