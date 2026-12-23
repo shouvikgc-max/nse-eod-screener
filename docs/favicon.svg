@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#09090b" stroke="#27272a" stroke-width="2"/>
+  <!-- Subtle horizontal grid line -->
+  <line x1="12" y1="42" x2="52" y2="42" stroke="#27272a" stroke-width="1.5" stroke-dasharray="3 3"/>
+  <!-- Candle 1: pullback (rose) -->
+  <line x1="19" y1="30" x2="19" y2="50" stroke="#fb7185" stroke-width="2.5" stroke-linecap="round"/>
+  <rect x="15" y="34" width="8" height="11" rx="2" fill="#fb7185"/>
+  <!-- Candle 2: tight base (cyan) -->
+  <line x1="32" y1="26" x2="32" y2="47" stroke="#22d3ee" stroke-width="2.5" stroke-linecap="round"/>
+  <rect x="28" y="31" width="8" height="10" rx="2" fill="#22d3ee"/>
+  <!-- Candle 3: breakout (emerald) -->
+  <line x1="45" y1="14" x2="45" y2="41" stroke="#34d399" stroke-width="2.5" stroke-linecap="round"/>
+  <rect x="41" y="19" width="8" height="17" rx="2" fill="#34d399"/>
+  <!-- Breakout trend line -->
+  <polyline points="14,32 29,28 49,13" fill="none" stroke="#22d3ee" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="42,13 49,13 49,20" fill="none" stroke="#22d3ee" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
