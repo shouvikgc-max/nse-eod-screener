@@ -101,6 +101,8 @@ VOL_MULTIPLIER = 2.0
 EMA_FAST = 9
 EMA_SLOW = 20
 AVG_VOL_WINDOW = 10
+ADR_WINDOW = 20
+DEFAULT_MIN_ADR_PCT = 3.0
 MIN_AVG_TURNOVER_INR = 20_000_000.0  # INR 2 Crore
 WEEKLY_EMA_FAST = 9
 WEEKLY_EMA_SLOW = 21
@@ -313,6 +315,7 @@ def _compute_1500_movers(
                 "volume": float(row_today["volume"]),
                 "avg_vol_10d": float(row_today["avg_vol_10d"]),
                 "avg_turnover_cr": float(row_today["avg_turnover_cr"]),
+                "adr_20": float(row_today["adr_20"]) if pd.notna(row_today["adr_20"]) else None,
                 "tradingview_url": row_today["tradingview_url"],
             })
 
@@ -320,7 +323,7 @@ def _compute_1500_movers(
         return pd.DataFrame(columns=[
             "symbol", "series", "close", "pct_change", "low_260d", "move_high",
             "peak_growth_pct", "cur_growth_pct", "off_high_pct", "days_used",
-            "volume", "avg_vol_10d", "avg_turnover_cr", "tradingview_url",
+            "volume", "avg_vol_10d", "avg_turnover_cr", "adr_20", "tradingview_url",
         ])
 
     return (
@@ -466,6 +469,10 @@ def run_screener(
     df["avg_vol_10d"] = grouped["volume"].transform(
         lambda s: s.shift(1).rolling(AVG_VOL_WINDOW, min_periods=AVG_VOL_WINDOW).mean()
     )
+    df["daily_range_pct"] = (df["high"] - df["low"]) / df["close"].where(df["close"] > 0) * 100.0
+    df["adr_20"] = grouped["daily_range_pct"].transform(
+        lambda s: s.rolling(ADR_WINDOW, min_periods=ADR_WINDOW).mean()
+    )
     df["ema_9"] = grouped["close"].transform(lambda s: s.ewm(span=EMA_FAST, adjust=False).mean())
     df["ema_20"] = grouped["close"].transform(lambda s: s.ewm(span=EMA_SLOW, adjust=False).mean())
 
@@ -532,7 +539,7 @@ def run_screener(
     daily_cols = [
         "symbol", "series", "close", "prev_close", "pct_change",
         "volume", "avg_vol_10d", "vol_ratio", "ema_9", "ema_20",
-        "avg_turnover_cr", "ret_5d", "ret_1m", "ret_3m", "ret_6m", "tradingview_url",
+        "avg_turnover_cr", "adr_20", "ret_5d", "ret_1m", "ret_3m", "ret_6m", "tradingview_url",
     ]
     daily_matched = (
         today_df[daily_mask]
@@ -552,7 +559,7 @@ def run_screener(
     )
     tf_cols = [
         "symbol", "series", "close", "pct_change", "volume", "avg_vol_10d",
-        "avg_turnover_cr", "ret_5d", "ret_1m", "ret_3m", "ret_6m", "tradingview_url",
+        "avg_turnover_cr", "adr_20", "ret_5d", "ret_1m", "ret_3m", "ret_6m", "tradingview_url",
     ]
     timeframe_universe = (
         today_df[tf_mask]
@@ -574,7 +581,7 @@ def run_screener(
 
     ep_cols = [
         "symbol", "close", "open", "prev_close", "gap_pct", "pct_change",
-        "volume", "avg_vol_10d", "vol_ratio", "avg_turnover_cr", "tradingview_url",
+        "volume", "avg_vol_10d", "vol_ratio", "avg_turnover_cr", "adr_20", "tradingview_url",
     ]
     ep_candidates = today_df[ep_mask][ep_cols].copy()
     ep_candidates["has_earnings"] = ep_candidates["symbol"].isin(earnings_matches)
@@ -593,6 +600,11 @@ def run_screener(
 
     # Scan 5: completed-week 9/21 EMA reclaim
     weekly_end_date, weekly_reclaim = _compute_weekly_ema_reclaim(df, str(latest_date))
+    if not weekly_reclaim.empty:
+        adr_by_symbol = today_df.set_index("symbol")["adr_20"]
+        weekly_reclaim["adr_20"] = weekly_reclaim["symbol"].map(adr_by_symbol)
+    else:
+        weekly_reclaim["adr_20"] = pd.Series(dtype="float64")
 
     # Scan 6: Anticipation Watchlist (Route B - TI65 + Double Trouble + MDT)
     today_df["ti65"] = today_df["avg_close_7"] / today_df["avg_close_65"].where(
@@ -618,7 +630,7 @@ def run_screener(
     anticipation_cols = [
         "symbol", "series", "close", "pct_change", "ti65", "double_trouble", "mdt",
         "avg_close_7", "avg_close_65", "avg_close_126", "low_252d", "is_quiet",
-        "volume", "avg_vol_10d", "vol_ratio", "avg_turnover_cr", "tradingview_url",
+        "volume", "avg_vol_10d", "vol_ratio", "avg_turnover_cr", "adr_20", "tradingview_url",
     ]
     anticipation_universe = (
         today_df[anticipation_mask][anticipation_cols]
@@ -676,7 +688,7 @@ def write_outputs(
         "ema_9", "ema_20", "avg_turnover_cr", "ret_5d", "ret_1m", "ret_3m", "ret_6m",
         "low_260d", "move_high", "peak_growth_pct", "cur_growth_pct", "off_high_pct",
         "week_pct_change", "w_ema_9", "w_ema_21", "w_vol_ratio", "squat_pct",
-        "avg_close_7", "avg_close_65", "avg_close_126", "low_252d",
+        "avg_close_7", "avg_close_65", "avg_close_126", "low_252d", "adr_20",
     )
     ratio_cols = ("ti65", "double_trouble", "mdt")
     daily_records = _clean_records(daily_matched, float_cols)
@@ -712,6 +724,8 @@ def write_outputs(
             "anticipation_quiet_min_pct": ANTICIPATION_QUIET_MIN_PCT,
             "anticipation_quiet_max_pct": ANTICIPATION_QUIET_MAX_PCT,
             "anticipation_min_avg_vol": ANTICIPATION_MIN_AVG_VOL,
+            "adr_window": ADR_WINDOW,
+            "default_min_adr_pct": DEFAULT_MIN_ADR_PCT,
         },
         "count": len(daily_records),
         "stocks": daily_records,
