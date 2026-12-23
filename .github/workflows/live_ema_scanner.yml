@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: live-ema-scanner
+  group: repo-data-push
   cancel-in-progress: false
 
 jobs:

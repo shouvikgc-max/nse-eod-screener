@@ -14,6 +14,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: repo-data-push
+  cancel-in-progress: false
+
 jobs:
   update-screener:
     runs-on: ubuntu-latest
