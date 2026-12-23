@@ -182,6 +182,19 @@ def compute_prior_indicators(history: pd.DataFrame, live_date: str) -> tuple[str
     df["adr_20"] = grouped["daily_range_pct"].transform(
         lambda s: s.rolling(ADR_WINDOW, min_periods=ADR_WINDOW).mean()
     )
+    # Prior rolling sums/min so live LTP/low produce exact 7/65/126-day averages and 252-day low.
+    df["sum_close_6_prev"] = grouped["close"].transform(
+        lambda s: s.rolling(6, min_periods=6).sum()
+    )
+    df["sum_close_64_prev"] = grouped["close"].transform(
+        lambda s: s.rolling(64, min_periods=64).sum()
+    )
+    df["sum_close_125_prev"] = grouped["close"].transform(
+        lambda s: s.rolling(125, min_periods=125).sum()
+    )
+    df["low_251_prev"] = grouped["low"].transform(
+        lambda s: s.rolling(251, min_periods=251).min()
+    )
     df["bars"] = grouped["close"].cumcount() + 1
 
     latest = grouped.tail(1).copy()
@@ -280,6 +293,26 @@ def scan_live_ema(
             squat_pct = (primary_ema - low_p) / primary_ema * 100.0
             vol_ratio = volume / float(avg_vol_10d)
             adr_20 = round(float(p["adr_20"]), 2) if pd.notna(p["adr_20"]) else None
+
+            ti65 = None
+            if pd.notna(p["sum_close_6_prev"]) and pd.notna(p["sum_close_64_prev"]):
+                avg_7 = (float(p["sum_close_6_prev"]) + ltp) / 7.0
+                avg_65 = (float(p["sum_close_64_prev"]) + ltp) / 65.0
+                if avg_65 > 0:
+                    ti65 = round(avg_7 / avg_65, 3)
+
+            double_trouble = None
+            if pd.notna(p["low_251_prev"]):
+                low_252d = min(float(p["low_251_prev"]), low_p)
+                if low_252d > 0:
+                    double_trouble = round(ltp / low_252d, 3)
+
+            mdt = None
+            if pd.notna(p["sum_close_125_prev"]):
+                avg_126 = (float(p["sum_close_125_prev"]) + ltp) / 126.0
+                if avg_126 > 0:
+                    mdt = round(ltp / avg_126, 3)
+
             sec_info = sector_map.get(sym, {}) if sector_map else {}
 
             matched.append({
@@ -301,6 +334,9 @@ def scan_live_ema(
                 "avg_vol_10d": int(round(float(avg_vol_10d))),
                 "vol_ratio": round(vol_ratio, 2),
                 "adr_20": adr_20,
+                "ti65": ti65,
+                "double_trouble": double_trouble,
+                "mdt": mdt,
                 "ema_hit": " & ".join(hits) + " EMA",
                 "ema_hits": hits,
                 "avg_turnover_cr": round(avg_turnover_inr / 1e7, 2),

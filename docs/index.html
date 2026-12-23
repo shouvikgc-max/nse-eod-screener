@@ -657,6 +657,9 @@
           <button class="pill-btn" data-live-ema="5">5 EMA</button>
           <button class="pill-btn" data-live-ema="9">9 EMA</button>
           <button class="pill-btn" data-live-ema="21">21 EMA</button>
+          <span class="tf-mode-label" style="margin-left:10px;">Momentum:</span>
+          <button type="button" class="pill-btn" id="liveBondePresetBtn">Bonde Preset</button>
+          <button type="button" class="pill-btn" id="liveBondeClearBtn">Clear</button>
         </div>
         <div class="tf-inputs-row">
           <div class="field">
@@ -666,6 +669,22 @@
           <div class="field">
             <label for="liveMinTurnover">Min 10D Avg Turnover (₹ Cr)</label>
             <input type="number" id="liveMinTurnover" value="2" min="2" step="1" />
+          </div>
+          <div class="field">
+            <label for="liveMinTi65">Min TI65 (7/65)</label>
+            <input type="number" id="liveMinTi65" value="" placeholder="1.05" min="0" step="0.01" />
+          </div>
+          <div class="field">
+            <label for="liveMinDt">Min Double Trouble</label>
+            <input type="number" id="liveMinDt" value="" placeholder="1.8" min="0" step="0.1" />
+          </div>
+          <div class="field">
+            <label for="liveMinMdt">Min MDT (C/126)</label>
+            <input type="number" id="liveMinMdt" value="" placeholder="1.19" min="0" step="0.01" />
+          </div>
+          <div class="field">
+            <label for="liveMinAvgVol">Min 10D Avg Vol</label>
+            <input type="number" id="liveMinAvgVol" value="" placeholder="100000" min="0" step="10000" />
           </div>
         </div>
       </div>
@@ -852,6 +871,10 @@
       { key: "squat_pct", label: "Squat %" },
       { key: "vol_ratio", label: "Vol Ratio" },
       { key: "ema_hit", label: "EMA Hit" },
+      { key: "ti65", label: "TI65" },
+      { key: "double_trouble", label: "Double Trouble" },
+      { key: "mdt", label: "MDT" },
+      { key: "avg_vol_10d", label: "10D Avg Vol" },
       { key: "adr_20", label: "ADR 20 %" },
       { key: "avg_turnover_cr", label: "10D Avg Turnover (Cr)" }
     ];
@@ -1012,11 +1035,25 @@
       } else if (activeTab === "live") {
         const minVolRatio = parseFloat(document.getElementById("liveMinVolRatio").value);
         const minTurn = parseFloat(document.getElementById("liveMinTurnover").value) || 2;
+        const minTi65 = parseFloat(document.getElementById("liveMinTi65").value);
+        const minDt = parseFloat(document.getElementById("liveMinDt").value);
+        const minMdt = parseFloat(document.getElementById("liveMinMdt").value);
+        const minAvgVol = parseFloat(document.getElementById("liveMinAvgVol").value);
 
         list = liveEmaStocks.filter((s) => {
           if (q && !s.symbol.toUpperCase().includes(q)) return false;
           if ((s.avg_turnover_cr ?? 0) < minTurn) return false;
           if (!Number.isNaN(minVolRatio) && (s.vol_ratio ?? 0) < minVolRatio) return false;
+          if (!Number.isNaN(minAvgVol) && (s.avg_vol_10d ?? 0) < minAvgVol) return false;
+          if (!Number.isNaN(minTi65) && Object.prototype.hasOwnProperty.call(s, "ti65")) {
+            if (s.ti65 === null || s.ti65 < minTi65) return false;
+          }
+          if (!Number.isNaN(minDt) && Object.prototype.hasOwnProperty.call(s, "double_trouble")) {
+            if (s.double_trouble === null || s.double_trouble < minDt) return false;
+          }
+          if (!Number.isNaN(minMdt) && Object.prototype.hasOwnProperty.call(s, "mdt")) {
+            if (s.mdt === null || s.mdt < minMdt) return false;
+          }
           if (activeLiveEma !== "all") {
             const hits = Array.isArray(s.ema_hits) ? s.ema_hits.map(String) : [];
             if (!hits.includes(activeLiveEma) && !String(s.ema_hit || "").includes(`${activeLiveEma}`)) return false;
@@ -1173,6 +1210,10 @@
             <td>${fmtDec(s.squat_pct)}%</td>
             <td><span class="pill-blue">${fmtDec(s.vol_ratio)}x</span></td>
             <td><span class="pill-green">${escHtml(s.ema_hit || "-")}</span></td>
+            <td>${s.ti65 != null ? `<span class="pill-green">${fmtRatio(s.ti65)}</span>` : "-"}</td>
+            <td>${s.double_trouble != null ? `<span class="pill-blue">${fmtRatio(s.double_trouble)}x</span>` : "-"}</td>
+            <td>${s.mdt != null ? `<span class="pill-amber">${fmtRatio(s.mdt)}</span>` : "-"}</td>
+            <td>${s.avg_vol_10d != null ? fmtNum(s.avg_vol_10d) : "-"}</td>
             <td>${fmtAdr(s.adr_20)}</td>
             <td>₹${fmtDec(s.avg_turnover_cr)} Cr</td>
           </tr>
@@ -1381,6 +1422,20 @@
     }
 
     document.getElementById("liveRefreshBtn").addEventListener("click", () => fetchLiveResults(true));
+    document.getElementById("liveBondePresetBtn").addEventListener("click", () => {
+      document.getElementById("liveMinTi65").value = "1.05";
+      document.getElementById("liveMinDt").value = "1.8";
+      document.getElementById("liveMinMdt").value = "1.19";
+      document.getElementById("liveMinAvgVol").value = "100000";
+      render();
+    });
+    document.getElementById("liveBondeClearBtn").addEventListener("click", () => {
+      document.getElementById("liveMinTi65").value = "";
+      document.getElementById("liveMinDt").value = "";
+      document.getElementById("liveMinMdt").value = "";
+      document.getElementById("liveMinAvgVol").value = "";
+      render();
+    });
 
     [
       "searchInput", "minAdr", "min5d", "min1m", "min3m", "min6m", "minTurnover",
@@ -1388,7 +1443,7 @@
       "epMinGap", "epMinGain", "epMinVolRatio", "epMinTurnover",
       "weeklyMinVolRatio", "weeklyMinTurnover",
       "antMinDay", "antMaxDay", "antMinTi65", "antMinDt", "antMinMdt", "antMinAvgVol", "antMinTurnover",
-      "liveMinVolRatio", "liveMinTurnover"
+      "liveMinVolRatio", "liveMinTurnover", "liveMinTi65", "liveMinDt", "liveMinMdt", "liveMinAvgVol"
     ].forEach((id) => {
       document.getElementById(id).addEventListener("input", render);
     });
