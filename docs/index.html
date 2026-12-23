@@ -350,8 +350,9 @@
       font-size: 0.84rem;
       white-space: nowrap;
     }
-    th:first-child, td:first-child { text-align: left; }
-    td:not(:first-child) {
+    th:first-child, td:first-child,
+    th:nth-child(2), td:nth-child(2) { text-align: left; }
+    td:not(:first-child):not(:nth-child(2)) {
       font-family: var(--mono);
       font-variant-numeric: tabular-nums;
     }
@@ -385,6 +386,20 @@
     .pill-red { display: inline-block; background: var(--red-bg); color: var(--red); font-weight: 600; font-size: 0.78rem; padding: 2px 7px; border-radius: 4px; }
     .pill-blue { display: inline-block; background: var(--blue-bg); color: var(--accent); font-weight: 600; font-size: 0.78rem; padding: 2px 7px; border-radius: 4px; }
     .pill-amber { display: inline-block; background: var(--amber-bg); color: var(--amber); font-weight: 600; font-size: 0.78rem; padding: 2px 7px; border-radius: 4px; }
+    .pill-sector {
+      display: inline-block;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-size: 0.74rem;
+      font-weight: 500;
+      padding: 2px 7px;
+      border-radius: 4px;
+      max-width: 190px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      vertical-align: middle;
+    }
     .empty { text-align: center !important; padding: 36px 20px; color: var(--muted); font-family: inherit !important; }
 
     .footer {
@@ -676,6 +691,12 @@
     const fmtDec = (n) => Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const fmtRatio = (n) => (n === null || n === undefined || Number.isNaN(Number(n))) ? "-" : Number(n).toFixed(3);
     const fmtAdr = (v) => (v === null || v === undefined || Number.isNaN(Number(v))) ? "-" : `<span class="pill-amber">${fmtDec(v)}%</span>`;
+    const escHtml = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const fmtSector = (s) => {
+      if (!s.sector) return `<span style="color:var(--muted);">-</span>`;
+      const tip = s.industry ? `${s.sector} — ${s.industry}` : s.sector;
+      return `<span class="pill-sector" title="${escHtml(tip)}">${escHtml(s.sector)}</span>`;
+    };
     function passesAdr(s, minAdr) {
       if (Number.isNaN(minAdr) || minAdr <= 0) return true;
       if (!Object.prototype.hasOwnProperty.call(s, "adr_20")) return true;
@@ -690,6 +711,7 @@
 
     const DAILY_COLS = [
       { key: "symbol", label: "Symbol" },
+      { key: "sector", label: "Sector" },
       { key: "close", label: "Close (₹)" },
       { key: "pct_change", label: "Change %" },
       { key: "volume", label: "Volume" },
@@ -703,6 +725,7 @@
 
     const TF_COLS = [
       { key: "symbol", label: "Symbol" },
+      { key: "sector", label: "Sector" },
       { key: "close", label: "Close (₹)" },
       { key: "pct_change", label: "Today %" },
       { key: "ret_5d", label: "5D %" },
@@ -716,6 +739,7 @@
 
     const M1500_COLS = [
       { key: "symbol", label: "Symbol" },
+      { key: "sector", label: "Sector" },
       { key: "close", label: "Close (₹)" },
       { key: "pct_change", label: "Today %" },
       { key: "low_260d", label: "260D Low (₹)" },
@@ -729,6 +753,7 @@
 
     const EP_COLS = [
       { key: "symbol", label: "Symbol" },
+      { key: "sector", label: "Sector" },
       { key: "close", label: "Close (₹)" },
       { key: "gap_pct", label: "Gap Up %" },
       { key: "pct_change", label: "Change %" },
@@ -740,6 +765,7 @@
 
     const WEEKLY_COLS = [
       { key: "symbol", label: "Symbol" },
+      { key: "sector", label: "Sector" },
       { key: "close", label: "Wk Close (₹)" },
       { key: "week_pct_change", label: "Wk %" },
       { key: "open", label: "Wk Open (₹)" },
@@ -755,6 +781,7 @@
 
     const ANTICIPATION_COLS = [
       { key: "symbol", label: "Symbol" },
+      { key: "sector", label: "Sector" },
       { key: "close", label: "Close (₹)" },
       { key: "pct_change", label: "Today %" },
       { key: "ti65", label: "TI65 (7/65)" },
@@ -795,7 +822,7 @@
         th.addEventListener("click", () => {
           const key = th.dataset.key;
           if (sortKey === key) sortAsc = !sortAsc;
-          else { sortKey = key; sortAsc = key === "symbol" || key === "off_high_pct"; }
+          else { sortKey = key; sortAsc = key === "symbol" || key === "sector" || key === "off_high_pct"; }
           render();
         });
       });
@@ -944,9 +971,13 @@
       list = list.filter((s) => passesAdr(s, minAdr));
 
       currentFiltered = list.sort((a, b) => {
+        if (sortKey === "symbol" || sortKey === "sector" || sortKey === "ema_hit") {
+          const av = String(a[sortKey] ?? "");
+          const bv = String(b[sortKey] ?? "");
+          return sortAsc ? av.localeCompare(bv) : bv.localeCompare(av);
+        }
         const av = (sortKey === "earnings" ? a.has_earnings : a[sortKey]) ?? -999999;
         const bv = (sortKey === "earnings" ? b.has_earnings : b[sortKey]) ?? -999999;
-        if (typeof av === "string") return sortAsc ? av.localeCompare(bv) : bv.localeCompare(av);
         return sortAsc ? av - bv : bv - av;
       });
 
@@ -968,6 +999,7 @@
         tbody.innerHTML = currentFiltered.map((s) => `
           <tr>
             <td><a class="sym-link" href="${s.tradingview_url}" target="_blank" rel="noopener">${s.symbol}</a></td>
+            <td>${fmtSector(s)}</td>
             <td>₹${fmtDec(s.close)}</td>
             <td>${fmtPctPill(s.pct_change)}</td>
             <td>${fmtNum(s.volume)}</td>
@@ -983,6 +1015,7 @@
         tbody.innerHTML = currentFiltered.map((s) => `
           <tr>
             <td><a class="sym-link" href="${s.tradingview_url}" target="_blank" rel="noopener">${s.symbol}</a></td>
+            <td>${fmtSector(s)}</td>
             <td>₹${fmtDec(s.close)}</td>
             <td>${fmtPctPill(s.pct_change)}</td>
             <td>${fmtPctPill(s.ret_5d)}</td>
@@ -1003,6 +1036,7 @@
             : `<span class="pill-red">No match</span>`;
           return `<tr>
             <td><a class="sym-link" href="${s.tradingview_url}" target="_blank" rel="noopener">${s.symbol}</a></td>
+            <td>${fmtSector(s)}</td>
             <td>₹${fmtDec(s.close)}</td>
             <td>${fmtPctPill(s.gap_pct)}</td>
             <td>${fmtPctPill(s.pct_change)}</td>
@@ -1016,6 +1050,7 @@
         tbody.innerHTML = currentFiltered.map((s) => `
           <tr>
             <td><a class="sym-link" href="${s.tradingview_url}" target="_blank" rel="noopener">${s.symbol}</a></td>
+            <td>${fmtSector(s)}</td>
             <td>₹${fmtDec(s.close)}</td>
             <td>${fmtPctPill(s.week_pct_change)}</td>
             <td>₹${fmtDec(s.open)}</td>
@@ -1033,6 +1068,7 @@
         tbody.innerHTML = currentFiltered.map((s) => `
           <tr>
             <td><a class="sym-link" href="${s.tradingview_url}" target="_blank" rel="noopener">${s.symbol}</a></td>
+            <td>${fmtSector(s)}</td>
             <td>₹${fmtDec(s.close)}</td>
             <td>${fmtPctPill(s.pct_change)}</td>
             <td><span class="pill-green">${fmtRatio(s.ti65)}</span></td>
@@ -1049,6 +1085,7 @@
         tbody.innerHTML = currentFiltered.map((s) => `
           <tr>
             <td><a class="sym-link" href="${s.tradingview_url}" target="_blank" rel="noopener">${s.symbol}</a></td>
+            <td>${fmtSector(s)}</td>
             <td>₹${fmtDec(s.close)}</td>
             <td>${fmtPctPill(s.pct_change)}</td>
             <td>₹${fmtDec(s.low_260d)}</td>
@@ -1216,8 +1253,11 @@
       const cols = getCols();
       const header = cols.map((c) => c.key).join(",");
       const rows = currentFiltered.map((s) => cols.map((c) => {
-        if (activeTab === "ep" && c.key === "earnings") return s.has_earnings ? "Earnings" : "No match";
-        return s[c.key] ?? "";
+        const val = (activeTab === "ep" && c.key === "earnings")
+          ? (s.has_earnings ? "Earnings" : "No match")
+          : (s[c.key] ?? "");
+        const str = String(val);
+        return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
       }).join(","));
       const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv" });
       const url = URL.createObjectURL(blob);

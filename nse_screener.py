@@ -80,6 +80,10 @@ BHAVCOPY_URL = (
 INDEX_CLOSE_URL = (
     "https://nsearchives.nseindia.com/content/indices/ind_close_all_{dmy}.csv"
 )
+TRADINGVIEW_SCAN_URL = "https://scanner.tradingview.com/india/scan"
+NIFTY_TOTAL_MARKET_URL = (
+    "https://nsearchives.nseindia.com/content/indices/ind_niftytotalmarket_list.csv"
+)
 MARKET_REGIME_INDEX = "Nifty MidSmallcap 400"
 
 # Browser-like headers required to avoid NSE bot blocks
@@ -868,6 +872,73 @@ def fetch_bse_earnings_symbols(latest_date_str: str, nse_history: pd.DataFrame |
         return {}, False
 
 
+def fetch_sector_map(session: requests.Session) -> dict[str, dict[str, str | None]]:
+    """Fetch NSE symbol -> {sector, industry} from TradingView, with NSE CSV fallback."""
+    try:
+        resp = requests.post(
+            TRADINGVIEW_SCAN_URL,
+            json={
+                "filter": [{"left": "exchange", "operation": "equal", "right": "NSE"}],
+                "options": {"lang": "en"},
+                "columns": ["name", "sector", "industry"],
+                "range": [0, 6000],
+            },
+            headers={
+                "User-Agent": NSE_HEADERS["User-Agent"],
+                "Content-Type": "application/json",
+            },
+            timeout=20,
+        )
+        if resp.status_code == 200:
+            rows = resp.json().get("data") or []
+            sector_map: dict[str, dict[str, str | None]] = {}
+            for row in rows:
+                vals = row.get("d") or []
+                if len(vals) >= 2 and vals[0] and vals[1]:
+                    sym = str(vals[0]).strip().upper()
+                    sector = str(vals[1]).strip()
+                    industry = str(vals[2]).strip() if len(vals) >= 3 and vals[2] else None
+                    sector_map[sym] = {"sector": sector, "industry": industry}
+            if sector_map:
+                log.info("Fetched sector/industry metadata for %d NSE symbols (TradingView).", len(sector_map))
+                return sector_map
+    except Exception as exc:
+        log.warning("TradingView sector fetch unavailable: %s", exc)
+
+    try:
+        resp = session.get(NIFTY_TOTAL_MARKET_URL, timeout=20)
+        if resp.status_code == 200:
+            tm = pd.read_csv(io.StringIO(resp.text))
+            if "Symbol" in tm.columns and "Industry" in tm.columns:
+                sector_map = {}
+                for _, r in tm.dropna(subset=["Symbol", "Industry"]).iterrows():
+                    sym = str(r["Symbol"]).strip().upper()
+                    ind = str(r["Industry"]).strip()
+                    if sym and ind:
+                        sector_map[sym] = {"sector": ind, "industry": None}
+                if sector_map:
+                    log.info("Fetched sector metadata for %d NSE symbols (Nifty Total Market fallback).", len(sector_map))
+                    return sector_map
+    except Exception as exc:
+        log.warning("Nifty Total Market sector fallback unavailable: %s", exc)
+
+    log.warning("Sector metadata unavailable; continuing without sector labels.")
+    return {}
+
+
+def _attach_sectors(df: pd.DataFrame, sector_map: dict[str, dict[str, str | None]]) -> pd.DataFrame:
+    """Attach sector and sub-industry columns to a screener DataFrame."""
+    out = df.copy()
+    if out.empty or "symbol" not in out.columns:
+        out["sector"] = pd.Series(dtype="object")
+        out["industry"] = pd.Series(dtype="object")
+        return out
+    syms = out["symbol"].astype(str).str.strip().str.upper()
+    out["sector"] = syms.map(lambda s: sector_map.get(s, {}).get("sector"))
+    out["industry"] = syms.map(lambda s: sector_map.get(s, {}).get("industry"))
+    return out
+
+
 def fetch_index_close(
     session: requests.Session,
     trade_date: date,
@@ -1086,6 +1157,13 @@ def main() -> None:
         ep_candidates, bse_available, weekly_end_date, weekly_reclaim,
         anticipation_universe,
     ) = run_screener(history)
+    sector_map = fetch_sector_map(session)
+    daily_matched = _attach_sectors(daily_matched, sector_map)
+    timeframe_universe = _attach_sectors(timeframe_universe, sector_map)
+    movers_1500 = _attach_sectors(movers_1500, sector_map)
+    ep_candidates = _attach_sectors(ep_candidates, sector_map)
+    weekly_reclaim = _attach_sectors(weekly_reclaim, sector_map)
+    anticipation_universe = _attach_sectors(anticipation_universe, sector_map)
     market_regime = compute_market_regime(session, str(latest_date), args.data_dir)
     write_outputs(
         latest_date,
